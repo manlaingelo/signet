@@ -1,9 +1,12 @@
 import { defineConfig } from 'vite'
-import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+// GitHub Pages serves the repo at /<repo>/; override with BASE_PATH for a custom domain.
+const base = process.env.BASE_PATH ?? '/signet/'
+
 export default defineConfig({
-  plugins: [cloudflare({ viteEnvironment: { name: 'ssr' } }), tailwindcss(), tanstackStart(), viteReact()],
+  base,
+  plugins: [tailwindcss(), tanstackStart({ prerender: { enabled: true, failOnError: true } }), viteReact()],
 })
