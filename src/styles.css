@@ -1,0 +1,39 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-serif: Literata, Georgia, serif;
+  --color-bg: light-dark(#fff, #0f1217);
+  --color-ink: light-dark(#10131a, #e6e8ee);
+  --color-mut: light-dark(#596070, #9aa2b4);
+  --color-line: light-dark(#dde0e6, #2a2f3a);
+  --color-panel: light-dark(#f3f4f7, #161a22);
+  --color-desk: light-dark(#e6e8ed, #090b0f);
+  --color-brand: light-dark(#0b4f8a, #7db4ea);
+  --color-danger: light-dark(#c1121f, #ff7d7d);
+  --color-on: light-dark(#fff, #08111d);
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  @apply bg-bg text-ink font-serif text-base/[1.55] overflow-x-clip;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+@utility btn {
+  @apply inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-line bg-bg px-4 disabled:cursor-wait disabled:opacity-60;
+}
+
+@utility btn-pri {
+  @apply border-transparent bg-brand font-semibold text-on;
+}
+
+dialog::backdrop {
+  background: rgb(8 12 20 / 0.55);
+}
