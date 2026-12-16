@@ -1,4 +1,7 @@
-import { PDFDocument, StandardFonts, rgb, type PDFImage } from 'pdf-lib'
+import { PDFDocument, rgb, type PDFImage } from 'pdf-lib'
+import fontkit from '@pdf-lib/fontkit'
+import serifRegular from '../assets/fonts/pt-serif-regular.ttf?url'
+import serifBold from '../assets/fonts/pt-serif-bold.ttf?url'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { loadImg, type Kind } from './marks'
 
@@ -15,54 +18,68 @@ export async function loadPdfjs() {
   return lib
 }
 
+// pdf-lib's standard fonts are Latin-only, so the sample embeds subset PT Serif (Cyrillic incl. Ө Ү).
+async function serif(pd: PDFDocument) {
+  pd.registerFontkit(fontkit)
+  const load = (u: string) => fetch(u).then((r) => r.arrayBuffer())
+  const [reg, bold] = await Promise.all([load(serifRegular), load(serifBold)])
+  return Promise.all([pd.embedFont(reg, { subset: true }), pd.embedFont(bold, { subset: true })])
+}
+
 export async function sampleDoc() {
   const pd = await PDFDocument.create()
-  const f = await pd.embedFont(StandardFonts.TimesRoman), fb = await pd.embedFont(StandardFonts.TimesRomanBold)
-  const p = pd.addPage([595.28, 841.89]), ink = rgb(0.07, 0.08, 0.1), grey = rgb(0.45, 0.47, 0.52)
-  let y = 770
+  const [f, fb] = await serif(pd)
+  const p = pd.addPage([595.28, 841.89]), ink = rgb(0.1, 0.09, 0.08), grey = rgb(0.45, 0.44, 0.42)
+  const L = 70, R = 525
+  let y = 760
   const t = (s: string, x: number, size: number, font = f, color = ink) => p.drawText(s, { x, y, size, font, color })
-  const wrap = (s: string, x: number, w: number, sz: number) => {
-    let line = ''
+  const wrap = (s: string, x: number, w: number, sz: number, indent = 0) => {
+    let line = '', first = true
     for (const wd of s.split(' ')) {
       const next = line ? `${line} ${wd}` : wd
-      if (f.widthOfTextAtSize(next, sz) > w) {
-        t(line, x, sz)
-        y -= sz * 1.45
+      if (f.widthOfTextAtSize(next, sz) > w - (first ? indent : 0)) {
+        t(line, x + (first ? indent : 0), sz)
+        y -= sz * 1.5
         line = wd
+        first = false
       } else line = next
     }
     if (line) {
-      t(line, x, sz)
-      y -= sz * 1.45
+      t(line, x + (first ? indent : 0), sz)
+      y -= sz * 1.5
     }
   }
-  t('SERVICE AGREEMENT No. 2026/118', 60, 17, fb); y -= 22
-  t('Ulaanbaatar', 60, 11, f, grey); y -= 36
-  wrap('This agreement is made between Steppe Retail LLC (the Client) and Orkhon Systems LLC (the Provider).', 60, 475, 11.5); y -= 8
+  const title = 'ҮЙЛЧИЛГЭЭНИЙ ГЭРЭЭ'
+  t(title, (595.28 - fb.widthOfTextAtSize(title, 14)) / 2, 14, fb); y -= 30
+  t('2026 оны 12 дугаар сарын 16', L, 11, f, grey)
+  const no = '№ 2026/118', city = 'Улаанбаатар хот'
+  t(no, (595.28 - f.widthOfTextAtSize(no, 11)) / 2, 11, f, grey)
+  t(city, R - f.widthOfTextAtSize(city, 11), 11, f, grey); y -= 34
+  wrap('Энэхүү гэрээг нэг талаас «Тал Ритейл» ХХК (цаашид «Захиалагч» гэх), нөгөө талаас «Орхон Системс» ХХК (цаашид «Гүйцэтгэгч» гэх) нар дараах нөхцөлөөр харилцан тохиролцож байгуулав.', L, R - L, 11.5, 24); y -= 10
   const clauses = [
-    ['1. Subject.', "The Provider will carry out monthly maintenance of the Client's point-of-sale terminals at the locations listed in Annex 1."],
-    ['2. Term.', "This agreement runs from 1 January 2027 to 31 December 2027 and renews for one year unless either party gives 30 days' written notice."],
-    ['3. Fees.', 'The Client pays 1,200,000 MNT per month within 10 business days of receiving an invoice.'],
-    ['4. Confidentiality.', "Each party keeps the other party's business information confidential during the term and for two years after it ends."],
-    ['5. Disputes.', 'The parties will first try to settle any dispute by negotiation. Failing that, the courts of Mongolia have jurisdiction.'],
+    ['1. Гэрээний зүйл', 'Гүйцэтгэгч нь Захиалагчийн 1 дүгээр хавсралтад заасан салбаруудын кассын төхөөрөмжид сар бүр засвар үйлчилгээ хийнэ.'],
+    ['2. Гэрээний хугацаа', 'Гэрээ 2027 оны 1 дүгээр сарын 1-нээс 12 дугаар сарын 31-ний хооронд хүчинтэй байна. Аль нэг тал 30 хоногийн өмнө бичгээр мэдэгдээгүй бол гэрээ нэг жилээр сунгагдана.'],
+    ['3. Төлбөр', 'Захиалагч сар бүр 1,200,000 (нэг сая хоёр зуун мянга) төгрөгийг нэхэмжлэх хүлээн авснаас хойш ажлын 10 хоногт багтаан төлнө.'],
+    ['4. Нууцлал', 'Талууд гэрээний хугацаанд болон гэрээ дуусгавар болсноос хойш хоёр жилийн турш нөгөө талын арилжааны нууцыг задруулахгүй.'],
+    ['5. Маргаан шийдвэрлэх', 'Гэрээтэй холбоотой маргааныг талууд харилцан тохиролцох замаар шийдвэрлэнэ. Тохиролцоонд хүрээгүй тохиолдолд Монгол Улсын шүүхээр шийдвэрлүүлнэ.'],
   ]
   for (const [h, b] of clauses) {
-    t(h, 60, 11.5, fb); y -= 16
-    wrap(b, 60, 475, 11.5); y -= 10
+    t(h, L, 11.5, fb); y -= 17
+    wrap(b, L, R - L, 11.5, 24); y -= 9
   }
   const col = (x: number, who: string, co: string) => {
-    let yy = 300
+    let yy = 290
     const tt = (s: string, size: number, font = f, color = ink) => p.drawText(s, { x, y: yy, size, font, color })
-    tt(who, 12, fb); yy -= 20
-    tt(co, 11); yy -= 46
-    for (const lab of ['Name', 'Signature', 'Date']) {
-      p.drawLine({ start: { x: x + 62, y: yy - 2 }, end: { x: x + 220, y: yy - 2 }, thickness: 0.6, color: grey })
-      tt(lab, 10.5, f, grey); yy -= 46
+    tt(who, 11.5, fb); yy -= 18
+    tt(co, 11); yy -= 44
+    for (const lab of ['Овог нэр', 'Гарын үсэг', 'Огноо']) {
+      p.drawLine({ start: { x: x + 72, y: yy - 2 }, end: { x: x + 215, y: yy - 2 }, thickness: 0.5, color: grey })
+      tt(lab, 10, f, grey); yy -= 44
     }
-    tt('Stamp', 10.5, f, grey)
+    tt('Т.Т.', 10, f, grey)
   }
-  col(60, 'CLIENT', 'Steppe Retail LLC')
-  col(318, 'PROVIDER', 'Orkhon Systems LLC')
+  col(L, 'ЗАХИАЛАГЧ', '«Тал Ритейл» ХХК')
+  col(318, 'ГҮЙЦЭТГЭГЧ', '«Орхон Системс» ХХК')
   return pd.save()
 }
 
@@ -89,7 +106,7 @@ export async function imageToPdf(file: File) {
 }
 
 const jpeg = (c: HTMLCanvasElement) =>
-  new Promise<Blob>((r, rej) => c.toBlob((b) => (b ? r(b) : rej(new Error('encode failed'))), 'image/jpeg', 0.9)).then((b) =>
+  new Promise<Blob>((r, rej) => c.toBlob((b) => (b ? r(b) : rej(new Error('зургийг хөрвүүлж чадсангүй'))), 'image/jpeg', 0.9)).then((b) =>
     b.arrayBuffer(),
   )
 
@@ -124,7 +141,7 @@ export async function docxToPdf(file: File) {
         pd.addPage([W, H]).drawImage(img, { x: 0, y: H - h * PX_TO_PT, width: W, height: h * PX_TO_PT })
       }
     }
-    if (!pd.getPageCount()) throw new Error('the document has no pages')
+    if (!pd.getPageCount()) throw new Error('баримтад хуудас алга')
     return pd.save()
   } finally {
     host.remove()
@@ -149,7 +166,7 @@ export async function signPdf(bytes: Uint8Array, info: PageInfo[], placed: Place
   return pd.save()
 }
 
-export const safeName = (n: string) => n.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'document'
+export const safeName = (n: string) => n.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'баримт'
 
 export function download(filename: string, data: Uint8Array) {
   const u = URL.createObjectURL(new Blob([data as BlobPart], { type: 'application/pdf' }))

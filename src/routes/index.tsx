@@ -10,6 +10,9 @@ export const Route = createFileRoute('/')({ ssr: false, component: Signet })
 
 type Doc = { id: number; bytes: Uint8Array; name: string; sample: boolean; pdf: PDFDocumentProxy; pages: PageInfo[] }
 
+const ADD_LABEL: Record<Kind, string> = { sig: 'Гарын үсэг зурах', stamp: 'Тамга нэмэх', name: 'Нэрээ бичих', date: 'Огноо бичих' }
+const errText = (err: unknown) => (err as Error)?.message ?? String(err)
+
 let uid = 0
 
 function Signet() {
@@ -17,26 +20,30 @@ function Signet() {
   const [fontTick, setFontTick] = useState(0)
   const marks = useMemo(() => buildMarks(store), [store, fontTick])
   const [doc, setDoc] = useState<Doc | null>(null)
-  const [status, setStatus] = useState<string | null>('Loading the PDF engine…')
+  const [status, setStatus] = useState<string | null>('PDF уншигчийг ачаалж байна…')
   const [placed, setPlaced] = useState<Placed[]>([])
   const [sel, setSel] = useState<number | null>(null)
-  const [msg, setMsg] = useState('')
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
   const [dlgKind, setDlgKind] = useState<Kind | null>(null)
   const [saving, setSaving] = useState(false)
   const [over, setOver] = useState(false)
   const [ghost, setGhost] = useState<{ src: string; x: number; y: number } | null>(null)
   const tdrag = useRef<{ k: Kind; sx: number; sy: number; id: number; moved: boolean } | null>(null)
   const pagesRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const say = (text: string) => setMsg({ text })
+  const fail = (text: string) => setMsg({ text, error: true })
 
   useEffect(() => {
-    document.fonts?.load('600 110px Literata', 'AaАаӨөҮү').then(() => setFontTick((t) => t + 1), () => {})
+    document.fonts?.load("400 110px 'PT Serif'", 'АаӨөҮү').then(() => setFontTick((t) => t + 1), () => {})
     sampleDoc()
-      .then((b) => openPdf(b, 'Service agreement', true))
-      .catch((err) => (setStatus(null), setMsg(`Could not prepare the sample: ${err?.message ?? err}`)))
+      .then((b) => openPdf(b, 'Үйлчилгээний гэрээ', true))
+      .catch((err) => (setStatus(null), fail(`Жишээ баримтыг бэлтгэж чадсангүй: ${errText(err)}`)))
   }, [])
 
   async function openPdf(bytes: Uint8Array, name: string, sample: boolean) {
-    setStatus('Opening…')
+    setStatus('Нээж байна…')
     try {
       const pdfjs = await loadPdfjs()
       const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise
@@ -49,7 +56,7 @@ function Signet() {
       setDoc({ id: ++uid, bytes, name, sample, pdf, pages })
       setPlaced([])
       setSel(null)
-      setMsg(pages.some((p) => p.rot) ? 'This file has rotated pages. Marks are placed correctly on upright pages only.' : '')
+      setMsg(pages.some((p) => p.rot) ? { text: 'Энэ файлд эргүүлсэн хуудас байна. Тэмдэг зөвхөн босоо хуудсан дээр зөв байрлана.', error: true } : null)
     } finally {
       setStatus(null)
     }
@@ -57,29 +64,28 @@ function Signet() {
 
   async function loadFile(f: File | undefined) {
     if (!f) return
-    setMsg('')
+    setMsg(null)
     const n = f.name.toLowerCase()
     try {
-      if (n.endsWith('.doc')) return setMsg('Old .doc files need converting first: in Word or LibreOffice save as .docx or PDF, then open it here.')
+      if (n.endsWith('.doc')) return fail('Хуучин .doc файлыг Word эсвэл LibreOffice-оор .docx эсвэл PDF болгож хадгалаад дахин нээнэ үү.')
       let bytes: Uint8Array
       if (f.type.startsWith('image/')) bytes = await imageToPdf(f)
       else if (n.endsWith('.docx')) {
-        setStatus('Converting Word document…')
+        setStatus('Word файлыг хөрвүүлж байна…')
         bytes = await docxToPdf(f)
-      }
-      else if (f.type === 'application/pdf' || n.endsWith('.pdf')) bytes = new Uint8Array(await f.arrayBuffer())
-      else return setMsg('Open a PDF, Word (.docx), JPG or PNG.')
+      } else if (f.type === 'application/pdf' || n.endsWith('.pdf')) bytes = new Uint8Array(await f.arrayBuffer())
+      else return fail('PDF, Word (.docx), JPG эсвэл PNG файл нээнэ үү.')
       await openPdf(bytes, f.name.replace(/\.[^.]+$/, ''), false)
     } catch (err) {
       setStatus(null)
-      setMsg(`Could not open that file: ${(err as Error)?.message ?? err}`)
+      fail(`Файлыг нээж чадсангүй: ${errText(err)}`)
     }
   }
 
   function place(k: Kind, pi: number, cx: number, cy: number) {
     const m = marks[k]
     if (!m) return setDlgKind(k)
-    if (!doc) return setMsg('Open a document first.')
+    if (!doc) return fail('Эхлээд баримтаа нээнэ үү.')
     const pg = doc.pages[pi], r = m.w / m.h
     // default width in PDF points; text marks scale to a ~17pt line height
     let w = Math.min(0.9, (kind(k).pt || 17 * r) / pg.W), h = (w * pg.W) / r / pg.H
@@ -90,6 +96,7 @@ function Signet() {
     const it: Placed = { id: ++uid, k, src: m.src, r, pi, x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h }
     setPlaced((ps) => [...ps, it])
     setSel(it.id)
+    if (!placed.length) say('Чирж зөөнө, буланг нь татаж томруулна. Сум товчоор нарийн зөөж, Delete товчоор устгана.')
   }
 
   // Page with the most visible area, and the vertical centre of its visible slice.
@@ -107,7 +114,7 @@ function Signet() {
 
   function tapMark(k: Kind) {
     if (!marks[k]) return setDlgKind(k)
-    if (!doc) return setMsg('Open a document first.')
+    if (!doc) return fail('Эхлээд баримтаа нээнэ үү.')
     const s = visibleSpot()
     place(k, s.i, 0.5, s.cy)
   }
@@ -119,28 +126,28 @@ function Signet() {
     const next = { ...store, ...patch }
     setStore(next)
     setDlgKind(null)
-    setMsg(!saveStore(next) ? 'This browser would not keep your marks. They will last until you close the page.' : doc ? 'Saved. Drag it onto the page.' : 'Saved.')
+    if (!saveStore(next)) fail('Энэ хөтөч тэмдгийг хадгалж чадсангүй. Хуудсыг хаах хүртэл ашиглаж болно.')
+    else say(doc ? 'Хадгаллаа. Одоо хуудас руу чирж тавина уу.' : 'Хадгаллаа.')
   }
 
   async function exportPdf() {
-    if (!doc) return setMsg('Open a document first.')
-    if (!placed.length) return setMsg('Place at least one mark on a page first.')
+    if (!doc) return fail('Эхлээд баримтаа нээнэ үү.')
+    if (!placed.length) return fail('Хуудсан дээр дор хаяж нэг тэмдэг тавина уу.')
     setSaving(true)
     try {
-      const fn = `${safeName(doc.name)}-signed.pdf`
+      const fn = `${safeName(doc.name)} (гарын үсэгтэй).pdf`
       download(fn, await signPdf(doc.bytes, doc.pages, placed))
-      setMsg(`Saved ${fn}`)
+      say(`«${fn}» татагдлаа.`)
     } catch (err) {
-      setMsg(`Could not create the PDF: ${(err as Error)?.message ?? err}`)
+      fail(`PDF үүсгэж чадсангүй: ${errText(err)}`)
     } finally {
       setSaving(false)
     }
   }
 
-  // Tray: drag a mark onto a page, or tap to drop it on the page in view.
-  const tray = {
+  // Rail: drag a mark onto a page, or tap to drop it on the page in view.
+  const rail = {
     onPointerDown(e: PointerEvent<HTMLDivElement>, k: Kind) {
-      if ((e.target as HTMLElement).closest('button')) return
       tdrag.current = { k, sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false }
     },
     onPointerMove(e: PointerEvent<HTMLDivElement>) {
@@ -175,105 +182,117 @@ function Signet() {
   }
 
   return (
-    <main className="mx-auto grid max-w-[1240px] grid-cols-[minmax(0,1fr)] gap-4 p-4 min-[900px]:grid-cols-[270px_minmax(0,1fr)]">
-      <aside className="min-[900px]:sticky min-[900px]:top-4 min-[900px]:self-start">
-        <h2 className="mb-0.5 text-xl">Your marks</h2>
-        <p className="mb-2.5 text-sm text-mut">Drag onto a page, or tap one to drop it on the page in view.</p>
-        <div className="flex gap-2.5 overflow-x-auto px-0.5 pt-0.5 pb-1.5 min-[900px]:flex-col min-[900px]:overflow-visible">
+    <div className="lg:grid lg:h-[calc(100dvh-52px)] lg:grid-cols-[272px_minmax(0,1fr)]">
+      <aside className="border-b border-line bg-rail lg:flex lg:min-h-0 lg:flex-col lg:border-r lg:border-b-0">
+        <p className="px-5 pt-5 pb-1 text-[13px] text-mut">
+          Хуудас руу чирж тавина. Дарвал одоо харагдаж буй хуудсанд нэмэгдэнэ.
+        </p>
+        <ul className="flex overflow-x-auto lg:block lg:flex-1 lg:overflow-y-auto">
           {KINDS.map(({ k, label }) => {
             const m = marks[k]
             return (
-              <div
-                key={k}
-                tabIndex={0}
-                className="w-[156px] flex-none cursor-grab touch-pan-x rounded-[10px] border border-line bg-panel p-2 select-none min-[900px]:w-auto min-[900px]:touch-none"
-                onPointerDown={(e) => tray.onPointerDown(e, k)}
-                onPointerMove={tray.onPointerMove}
-                onPointerUp={tray.onPointerUp}
-                onPointerCancel={tray.onPointerCancel}
-                onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault()
-                    tapMark(k)
-                  }
-                }}
-              >
-                <div className="grid h-[68px] place-items-center overflow-hidden rounded-md bg-white p-1.5">
-                  {m ? (
-                    <img src={m.src} alt={label} draggable={false} className="pointer-events-none max-h-14 max-w-full" />
-                  ) : (
-                    <span className="text-[13px] text-[#7a808c]">Not set yet</span>
+              <li key={k} className="w-[200px] flex-none px-5 py-4 lg:w-auto lg:border-b lg:border-line lg:last:border-b-0">
+                <div className="mb-2 flex items-baseline gap-2">
+                  <span className="text-[13px] font-semibold">{label}</span>
+                  {m?.sample && <span className="text-[12px] text-faint">жишээ</span>}
+                  {m && (
+                    <button type="button" className="btn-text ml-auto" onClick={() => setDlgKind(k)}>
+                      {m.sample ? 'Солих' : 'Засах'}
+                    </button>
                   )}
                 </div>
-                <div className="mt-1 flex items-center justify-between gap-1.5 text-sm">
-                  <span>
-                    {label}
-                    {m?.sample && <em className="ml-1 text-xs text-danger not-italic">sample</em>}
-                  </span>
+                {m ? (
+                  <div
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`${label}: хуудсанд тавих`}
+                    className="grid h-[76px] cursor-grab touch-pan-x place-items-center rounded-[2px] bg-slip px-3 py-2 shadow-slip transition-shadow duration-150 select-none hover:shadow-paper active:cursor-grabbing lg:touch-none"
+                    onPointerDown={(e) => rail.onPointerDown(e, k)}
+                    onPointerMove={rail.onPointerMove}
+                    onPointerUp={rail.onPointerUp}
+                    onPointerCancel={rail.onPointerCancel}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        tapMark(k)
+                      }
+                    }}
+                  >
+                    <img src={m.src} alt="" draggable={false} className="pointer-events-none max-h-full max-w-full" />
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    className="min-h-11 cursor-pointer px-1.5 text-brand underline underline-offset-[3px]"
                     onClick={() => setDlgKind(k)}
+                    className="grid h-[76px] w-full cursor-pointer place-items-center rounded-[2px] border border-dashed border-faint text-[13px] text-mut transition-colors duration-150 hover:border-stamp hover:text-stamp"
                   >
-                    {m && !m.sample ? 'Edit' : 'Create'}
+                    {ADD_LABEL[k]}
                   </button>
-                </div>
-              </div>
+                )}
+              </li>
             )
           })}
-        </div>
-        <p className="mt-2 text-[13px] text-mut">Stored only in this browser, never uploaded.</p>
+        </ul>
+        <p className="hidden border-t border-line px-5 py-4 text-[12px] leading-snug text-faint lg:block">
+          Бүх зүйл зөвхөн энэ хөтөчид хадгалагдана. Файл хаашаа ч илгээгдэхгүй.
+        </p>
       </aside>
 
-      <section>
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <label className="btn">
-            Open PDF, Word or photo
-            <input
-              type="file"
-              hidden
-              accept=".pdf,.docx,.doc,application/pdf,image/*"
-              onChange={(e) => (loadFile(e.target.files?.[0]), (e.target.value = ''))}
-            />
-          </label>
+      <main
+        className={`min-h-[calc(100dvh-52px)] bg-desk lg:min-h-0 lg:overflow-y-auto ${over ? 'outline-2 -outline-offset-8 outline-stamp outline-dashed' : ''}`}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault()
+            setOver(true)
+          }
+        }}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(false)}
+        onDrop={(e) => {
+          setOver(false)
+          if (e.dataTransfer.files.length) {
+            e.preventDefault()
+            loadFile(e.dataTransfer.files[0])
+          }
+        }}
+      >
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-desk px-6 py-3">
+          <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
+            Файл нээх
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            hidden
+            accept=".pdf,.docx,.doc,application/pdf,image/*"
+            onChange={(e) => (loadFile(e.target.files?.[0]), (e.target.value = ''))}
+          />
           {doc && (
-            <span className="text-sm text-mut">
-              {doc.name} · {doc.pages.length} {doc.pages.length > 1 ? 'pages' : 'page'}{' '}
-              {doc.sample && <em className="text-danger not-italic">sample document</em>}
+            <span className="min-w-0 truncate text-[13px] text-mut">
+              <span className="text-ink">{doc.name}</span> · {doc.pages.length} хуудас
+              {doc.sample && <span className="ml-2 text-faint">жишээ</span>}
             </span>
           )}
           <span className="flex-1" />
-          <button type="button" className="btn" onClick={() => (setPlaced([]), setSel(null), setMsg(''))}>
-            Clear marks
+          {placed.length > 0 && (
+            <button type="button" className="btn" onClick={() => (setPlaced([]), setSel(null), setMsg(null))}>
+              Тэмдгийг арилгах
+            </button>
+          )}
+          <button type="button" className="btn btn-primary" disabled={saving} onClick={exportPdf}>
+            {saving ? 'Бэлтгэж байна…' : 'PDF татах'}
           </button>
-          <button type="button" className="btn btn-pri" disabled={saving} onClick={exportPdf}>
-            {saving ? 'Preparing…' : 'Download signed PDF'}
-          </button>
+          <p role="status" aria-live="polite" className={`basis-full text-[13px] empty:hidden ${msg?.error ? 'text-error' : 'text-mut'}`}>
+            {msg?.text}
+          </p>
         </div>
-        <div role="status" aria-live="polite" className="mb-2 min-h-[22px] text-sm text-brand">
-          {msg}
-        </div>
+
         <div
           ref={pagesRef}
-          className={`grid min-h-[70vh] content-start justify-items-center gap-[18px] rounded-xl bg-desk p-4 ${over ? 'outline-[3px] -outline-offset-[6px] outline-brand outline-dashed' : ''}`}
+          className="grid content-start justify-items-center gap-7 px-4 py-8 sm:px-8"
           onPointerDown={(e) => !(e.target as HTMLElement).closest('[data-mark]') && setSel(null)}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes('Files')) {
-              e.preventDefault()
-              setOver(true)
-            }
-          }}
-          onDragLeave={() => setOver(false)}
-          onDrop={(e) => {
-            setOver(false)
-            if (e.dataTransfer.files.length) {
-              e.preventDefault()
-              loadFile(e.dataTransfer.files[0])
-            }
-          }}
         >
           {status ? (
-            <p className="py-10 text-[15px] text-mut">{status}</p>
+            <p className="py-16 text-[14px] text-mut">{status}</p>
           ) : (
             doc?.pages.map((info, i) => (
               <Page key={`${doc.id}-${i}`} pdf={doc.pdf} i={i} info={info} count={doc.pages.length}>
@@ -294,18 +313,18 @@ function Signet() {
             ))
           )}
         </div>
-      </section>
+      </main>
 
       {ghost && (
         <img
           src={ghost.src}
           alt=""
-          className="pointer-events-none fixed top-0 left-0 z-50 w-[150px] opacity-85"
+          className="pointer-events-none fixed top-0 left-0 z-50 w-[150px] opacity-80"
           style={{ transform: `translate(${ghost.x}px,${ghost.y}px) translate(-50%,-50%)` }}
         />
       )}
       {dlgKind && <MarkDialog key={dlgKind} k={dlgKind} store={store} onSave={saveMark} onClose={() => setDlgKind(null)} />}
-    </main>
+    </div>
   )
 }
 
@@ -331,16 +350,14 @@ function Page({ pdf, i, info, count, children }: { pdf: PDFDocumentProxy; i: num
   }, [pdf, i, info.W])
 
   return (
-    <div
-      data-page={i}
-      className="relative w-full max-w-[860px] bg-white shadow-[0_1px_2px_rgba(0,0,0,.18),0_6px_20px_rgba(0,0,0,.08)]"
-      style={{ aspectRatio: `${info.W} / ${info.H}` }}
-    >
-      <canvas ref={canvas} className="block size-full" />
-      <span className="pointer-events-none absolute right-2 bottom-1.5 text-xs text-[#8a909c]">
+    <div className="w-full max-w-[820px]">
+      <div data-page={i} className="relative bg-slip shadow-paper" style={{ aspectRatio: `${info.W} / ${info.H}` }}>
+        <canvas ref={canvas} className="block size-full" />
+        {children}
+      </div>
+      <p className="mt-2 text-right text-[12px] text-faint tabular-nums">
         {i + 1} / {count}
-      </span>
-      {children}
+      </p>
     </div>
   )
 }
@@ -404,16 +421,14 @@ function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkPr
     }
   }
 
-  const handle = 'absolute hidden rounded-full border-[3px] border-white shadow-[0_1px_4px_rgba(0,0,0,.3)] before:absolute group-data-[sel]:block'
-
   return (
     <div
       ref={el}
       data-mark
       data-sel={selected || undefined}
       tabIndex={0}
-      aria-label={`${kind(it.k).label} mark`}
-      className="group absolute cursor-grab touch-none data-[sel]:outline-2 data-[sel]:outline-offset-2 data-[sel]:outline-[#0b4f8a] data-[sel]:outline-dashed"
+      aria-label={kind(it.k).label}
+      className="group absolute cursor-grab touch-none outline-offset-4 focus-visible:outline-1 data-[sel]:outline-1 data-[sel]:outline-stamp data-[sel]:outline-dashed"
       style={{ left: `${it.x * 100}%`, top: `${it.y * 100}%`, width: `${it.w * 100}%`, height: `${it.h * 100}%` }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -422,15 +437,18 @@ function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkPr
       onKeyDown={onKeyDown}
     >
       <img src={it.src} alt="" draggable={false} className="pointer-events-none block size-full" />
-      <span data-act="rs" className={`${handle} -right-[13px] -bottom-[13px] size-[26px] cursor-nwse-resize bg-[#0b4f8a] before:-inset-2.5`} />
+      <span
+        data-act="rs"
+        className="absolute -right-[9px] -bottom-[9px] hidden size-[10px] cursor-nwse-resize border border-slip bg-stamp group-data-[sel]:block before:absolute before:-inset-3"
+      />
       <button
         type="button"
         data-act="del"
-        aria-label="Remove"
+        aria-label="Устгах"
         onClick={onRemove}
-        className={`${handle} -top-[15px] -right-[15px] size-[30px] cursor-pointer bg-[#c1121f] p-0 text-base leading-none text-white before:-inset-2`}
+        className="absolute -top-[30px] right-[-5px] hidden h-6 cursor-pointer rounded-[3px] border border-line bg-slip px-2 text-[12px] leading-none text-ink shadow-slip group-data-[sel]:block hover:border-error hover:text-error"
       >
-        ×
+        Устгах
       </button>
     </div>
   )

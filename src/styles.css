@@ -1,39 +1,81 @@
 @import 'tailwindcss';
 
+/* Self-hosted, subset to Latin + Cyrillic (incl. Ө ө Ү ү ₮ №). */
+@font-face {
+  font-family: 'Golos Text';
+  src: url('./assets/fonts/golos-text.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PT Serif';
+  src: url('./assets/fonts/pt-serif-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PT Serif';
+  src: url('./assets/fonts/pt-serif-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
 @theme {
-  --font-serif: Literata, Georgia, serif;
-  --color-bg: light-dark(#fff, #0f1217);
-  --color-ink: light-dark(#10131a, #e6e8ee);
-  --color-mut: light-dark(#596070, #9aa2b4);
-  --color-line: light-dark(#dde0e6, #2a2f3a);
-  --color-panel: light-dark(#f3f4f7, #161a22);
-  --color-desk: light-dark(#e6e8ed, #090b0f);
-  --color-brand: light-dark(#0b4f8a, #7db4ea);
-  --color-danger: light-dark(#c1121f, #ff7d7d);
-  --color-on: light-dark(#fff, #08111d);
+  --font-sans: 'Golos Text', system-ui, sans-serif;
+  --font-serif: 'PT Serif', Georgia, serif;
+
+  /* warm paper neutrals, hue ~80 */
+  --color-chrome: oklch(0.975 0.005 85);
+  --color-rail: oklch(0.955 0.007 82);
+  --color-desk: oklch(0.905 0.011 78);
+  --color-slip: oklch(0.995 0.002 85);
+  --color-ink: oklch(0.25 0.014 60);
+  --color-mut: oklch(0.5 0.014 65);
+  --color-faint: oklch(0.64 0.012 70);
+  --color-line: oklch(0.87 0.01 75);
+  /* stamp-pad violet: the one accent */
+  --color-stamp: oklch(0.44 0.15 288);
+  --color-stamp-soft: oklch(0.94 0.025 288);
+  --color-error: oklch(0.5 0.17 28);
+
+  --shadow-paper: 0 0 0 1px oklch(0.25 0.02 70 / 0.06), 0 1px 2px oklch(0.25 0.02 70 / 0.12), 0 8px 24px -8px oklch(0.25 0.02 70 / 0.18);
+  --shadow-slip: 0 0 0 1px oklch(0.25 0.02 70 / 0.08), 0 1px 2px oklch(0.25 0.02 70 / 0.08);
 }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 }
 
 body {
-  @apply bg-bg text-ink font-serif text-base/[1.55] overflow-x-clip;
+  @apply bg-chrome font-sans text-[15px]/[1.5] text-ink antialiased;
+  font-feature-settings: 'kern', 'calt';
 }
 
 :focus-visible {
-  outline: 3px solid var(--color-brand);
+  outline: 2px solid var(--color-stamp);
   outline-offset: 2px;
 }
 
 @utility btn {
-  @apply inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-line bg-bg px-4 disabled:cursor-wait disabled:opacity-60;
+  @apply inline-flex h-10 cursor-pointer items-center gap-2 rounded-[4px] border border-line bg-slip px-3.5 text-[14px] font-medium whitespace-nowrap transition-colors duration-150 hover:border-faint active:bg-rail disabled:cursor-wait disabled:opacity-60;
 }
 
-@utility btn-pri {
-  @apply border-transparent bg-brand font-semibold text-on;
+@utility btn-primary {
+  @apply border-stamp bg-stamp text-slip hover:border-ink hover:bg-ink active:bg-ink;
+}
+
+@utility btn-text {
+  @apply h-auto cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-stamp underline decoration-stamp/30 underline-offset-[3px] hover:decoration-stamp;
 }
 
 dialog::backdrop {
-  background: rgb(8 12 20 / 0.55);
+  background: oklch(0.25 0.02 70 / 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
 }

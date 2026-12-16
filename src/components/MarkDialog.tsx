@@ -2,12 +2,13 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { BLUE, clamp, drawStroke, kind, loadImg, processPhoto, today, trim, type Kind, type Point, type Store, type Tab } from '../lib/marks'
 
 const INKS = [
-  { c: BLUE, label: 'Blue ink' },
-  { c: '#15171c', label: 'Black ink' },
+  { c: BLUE, label: 'Цэнхэр бэх' },
+  { c: '#15171c', label: 'Хар бэх' },
 ]
-const TAB_LABEL: Record<Tab, string> = { draw: 'Draw', photo: 'From a photo', text: 'Text' }
-const field = 'grid gap-1 text-sm mt-2.5'
-const input = 'min-h-11 rounded-lg border border-line bg-bg px-2.5 text-base'
+const TAB_LABEL: Record<Tab, string> = { draw: 'Зурах', photo: 'Зургаас авах', text: 'Бичих' }
+const field = 'mt-4 grid gap-1.5 text-[13px] font-medium'
+const input = 'h-10 rounded-[4px] border border-line bg-slip px-3 text-[15px] font-normal hover:border-faint'
+const small = 'text-[13px] text-mut'
 
 type Props = { k: Kind; store: Store; onSave: (patch: Partial<Store>) => void; onClose: () => void }
 
@@ -75,7 +76,7 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
       setPname(f.name)
       setNote('')
     } catch {
-      setNote('Could not read that image.')
+      setNote('Зургийг уншиж чадсангүй.')
     } finally {
       URL.revokeObjectURL(u)
     }
@@ -87,7 +88,7 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
       return onSave(k === 'name' ? { name: v } : { date: v && v !== today() ? v : null })
     }
     const res = tab === 'draw' ? padImage() : preview
-    if (!res) return setNote(tab === 'draw' ? 'Draw your signature first.' : 'Choose a photo first.')
+    if (!res) return setNote(tab === 'draw' ? 'Эхлээд гарын үсгээ зурна уу.' : 'Эхлээд зураг сонгоно уу.')
     onSave({ [k]: res })
   }
 
@@ -95,13 +96,13 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
     <dialog
       ref={dlg}
       onClose={onClose}
-      className="m-auto w-[min(580px,calc(100vw-20px))] rounded-[14px] bg-bg text-ink shadow-[0_20px_60px_rgba(0,0,0,.35)]"
+      aria-labelledby="dlg-title"
+      className="m-auto w-[min(560px,calc(100vw-24px))] rounded-[6px] bg-chrome text-ink shadow-paper"
     >
-      <div className="px-[18px] pt-[18px] pb-4">
-        <h3 className="mb-2.5 text-2xl leading-[1.1]">{K.label}</h3>
-
+      <div className="flex items-baseline gap-6 border-b border-line px-6 pt-5">
+        <h2 id="dlg-title" className="pb-3 text-[17px] font-semibold">{K.label}</h2>
         {K.tabs.length > 1 && (
-          <div role="tablist" className="mb-3 flex gap-1 border-b border-line">
+          <div role="tablist" className="flex gap-5">
             {K.tabs.map((t) => (
               <button
                 key={t}
@@ -109,20 +110,23 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
                 role="tab"
                 aria-selected={tab === t}
                 onClick={() => setTab(t)}
-                className="-mb-px min-h-11 cursor-pointer border-b-[3px] border-transparent px-3.5 text-mut aria-selected:border-brand aria-selected:font-semibold aria-selected:text-ink"
+                className="-mb-px cursor-pointer border-b-2 border-transparent pb-3 text-[14px] text-mut transition-colors duration-150 hover:text-ink aria-selected:border-stamp aria-selected:text-ink"
               >
                 {TAB_LABEL[t]}
               </button>
             ))}
           </div>
         )}
+      </div>
 
+      <div className="px-6 pt-5 pb-5">
         {tab === 'draw' && (
           <div>
-            <div className="relative rounded-[10px] border border-line bg-white">
+            <div className="relative rounded-[2px] bg-slip shadow-slip">
               <canvas
                 ref={pad}
-                className="block h-[220px] w-full cursor-crosshair touch-none"
+                aria-label="Гарын үсэг зурах талбар"
+                className="block h-[200px] w-full cursor-crosshair touch-none"
                 onPointerDown={(e) => {
                   e.preventDefault()
                   e.currentTarget.setPointerCapture(e.pointerId)
@@ -151,81 +155,98 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
                 onPointerUp={() => (cur.current = null)}
                 onPointerCancel={() => (cur.current = null)}
               />
-              <div className="pointer-events-none absolute right-6 bottom-11 left-6 border-t border-[#c9ccd4] pt-1 text-xs text-[#8a909c]">
-                Sign above the line
+              <div className="pointer-events-none absolute right-8 bottom-10 left-8 border-t border-line pt-1.5 text-[12px] text-faint">
+                Энэ шугамын дээр гарын үсгээ зурна уу
               </div>
             </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-sm">
-              <span>Ink</span>
-              {INKS.map((i) => (
-                <button
-                  key={i.c}
-                  type="button"
-                  aria-label={i.label}
-                  aria-pressed={ink === i.c}
-                  onClick={() => setInk(i.c)}
-                  style={{ background: i.c }}
-                  className="size-11 cursor-pointer rounded-full border-[3px] border-bg shadow-[0_0_0_1px_var(--color-line)] aria-pressed:shadow-[0_0_0_3px_var(--color-brand)]"
-                />
-              ))}
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2" role="group" aria-label="Бэхний өнгө">
+                {INKS.map((i) => (
+                  <button
+                    key={i.c}
+                    type="button"
+                    aria-label={i.label}
+                    title={i.label}
+                    aria-pressed={ink === i.c}
+                    onClick={() => setInk(i.c)}
+                    style={{ background: i.c }}
+                    className="size-7 cursor-pointer rounded-full ring-1 ring-line ring-offset-2 ring-offset-chrome aria-pressed:ring-2 aria-pressed:ring-stamp"
+                  />
+                ))}
+              </div>
               <span className="flex-1" />
-              <button type="button" className="btn" onClick={() => (strokes.current.pop(), redraw())}>Undo</button>
-              <button type="button" className="btn" onClick={() => ((strokes.current = []), redraw())}>Clear</button>
+              <button type="button" className="btn-text" onClick={() => (strokes.current.pop(), redraw())}>Буцаах</button>
+              <button type="button" className="btn-text" onClick={() => ((strokes.current = []), redraw())}>Арилгах</button>
             </div>
-            <p className="mt-1.5 text-[13px] text-mut">A pen or finger both work. Sign the way you sign on paper.</p>
+            <p className={`${small} mt-3`}>Үзгээр ч, хуруугаар ч болно. Цаасан дээр зурдаг шигээ зураарай.</p>
           </div>
         )}
 
         {tab === 'photo' && (
           <div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-3">
               <label className="btn">
-                Choose photo
+                Зураг сонгох
                 <input type="file" accept="image/*" hidden onChange={(e) => (pickPhoto(e.target.files?.[0]), (e.target.value = ''))} />
               </label>
-              <span className="text-[13px] text-mut">
-                {pname || `${k === 'stamp' ? 'Stamp' : 'Sign'} on white paper, photograph it flat in good light.`}
+              <span className={`${small} min-w-0 flex-1`}>
+                {pname ||
+                  (k === 'stamp'
+                    ? 'Цагаан цаасан дээр тамгаа дараад, гэрэлтэй газар тэгш тавьж зургийг нь авна уу.'
+                    : 'Цагаан цаасан дээр гарын үсгээ зураад, гэрэлтэй газар тэгш тавьж зургийг нь авна уу.')}
               </span>
             </div>
-            <label className={field}>
-              Keep
-              <select className={input} value={mode} onChange={(e) => setMode(e.target.value as 'ink' | 'stamp')}>
-                <option value="ink">Ink only, recoloured (signature)</option>
-                <option value="stamp">Coloured ink only (stamp)</option>
-              </select>
-            </label>
-            <label className={field}>
-              Clean-up strength
-              <input type="range" min={70} max={225} value={thr} onChange={(e) => setThr(+e.target.value)} className="min-h-8 w-full" />
-            </label>
-            <div className="mt-2.5 grid min-h-[120px] place-items-center rounded-[10px] border border-line bg-[#fff_repeating-conic-gradient(#f1f2f5_0_25%,#fff_0_50%)_0_0/16px_16px] p-2.5">
-              {!photo ? (
-                <span className="text-[13px] text-[#7a808c]">Preview appears here, with the paper removed</span>
-              ) : preview ? (
-                <img src={preview.src} alt="Cleaned preview" className="max-h-[200px] max-w-full" />
-              ) : (
-                <span className="text-[13px] text-[#7a808c]">Nothing left after clean-up. Move the slider right.</span>
-              )}
+            <div className="mt-4 h-[150px] rounded-[2px] bg-slip bg-[repeating-conic-gradient(var(--color-rail)_0_25%,transparent_0_50%)] bg-[length:14px_14px] p-3 shadow-slip">
+              <div className="grid size-full place-items-center">
+                {!photo ? (
+                  <span className={small}>Цаасыг нь арилгасан байдлаар энд харагдана.</span>
+                ) : preview ? (
+                  <img src={preview.src} alt="Цэвэрлэсэн зураг" className="max-h-full max-w-full" />
+                ) : (
+                  <span className={small}>Юу ч үлдсэнгүй. Гулсуурыг баруун тийш шилжүүлнэ үү.</span>
+                )}
+              </div>
+            </div>
+            <div className="grid gap-x-4 sm:grid-cols-2">
+              <label className={field}>
+                Юуг үлдээх
+                <select className={input} value={mode} onChange={(e) => setMode(e.target.value as 'ink' | 'stamp')}>
+                  <option value="ink">Бэхийг (гарын үсэг)</option>
+                  <option value="stamp">Өнгөт бэхийг (тамга)</option>
+                </select>
+              </label>
+              <label className={field}>
+                Цэвэрлэх хэмжээ
+                <input type="range" min={70} max={225} value={thr} onChange={(e) => setThr(+e.target.value)} className="h-10 w-full accent-stamp" />
+              </label>
             </div>
           </div>
         )}
 
         {tab === 'text' && (
           <div>
-            <label className={field}>
-              {k === 'name' ? 'Full name' : 'Date'}
-              <input type="text" autoComplete="name" autoFocus className={input} value={txt} onChange={(e) => setTxt(e.target.value)} />
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              {k === 'name' ? 'Овог нэр' : 'Огноо'}
+              <input
+                type="text"
+                autoComplete={k === 'name' ? 'name' : 'off'}
+                autoFocus
+                className={`${input} h-12 font-serif text-[18px]`}
+                value={txt}
+                onChange={(e) => setTxt(e.target.value)}
+                placeholder={k === 'name' ? 'Жишээ нь: Б. Болд' : today()}
+              />
             </label>
-            <p className="mt-1.5 text-[13px] text-mut">
-              {k === 'name' ? 'Written as typed, for "Name" lines on forms.' : "Leave as today's date and it updates every day."}
+            <p className={`${small} mt-2`}>
+              {k === 'name' ? 'Бичсэнээрээ хуудсан дээр гарна.' : 'Өнөөдрийн огноогоор үлдээвэл өдөр бүр өөрөө шинэчлэгдэнэ.'}
             </p>
           </div>
         )}
 
-        <div role="alert" className="mt-2 min-h-5 text-sm text-danger">{note}</div>
-        <div className="mt-1.5 flex justify-end gap-2">
-          <button type="button" className="btn" onClick={() => dlg.current?.close()}>Cancel</button>
-          <button type="button" className="btn btn-pri" onClick={save}>Save</button>
+        <p role="alert" className="mt-3 min-h-5 text-[13px] text-error">{note}</p>
+        <div className="mt-2 flex justify-end gap-2">
+          <button type="button" className="btn" onClick={() => dlg.current?.close()}>Болих</button>
+          <button type="button" className="btn btn-primary" onClick={save}>Хадгалах</button>
         </div>
       </div>
     </dialog>

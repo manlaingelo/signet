@@ -5,10 +5,10 @@ export type Store = { sig: Mark | null; stamp: Mark | null; name: string; date: 
 export type Point = { x: number; y: number; w: number; t: number }
 
 export const KINDS: { k: Kind; label: string; tabs: Tab[]; pt?: number }[] = [
-  { k: 'sig', label: 'Signature', tabs: ['draw', 'photo'], pt: 150 },
-  { k: 'stamp', label: 'Stamp', tabs: ['photo'], pt: 105 },
-  { k: 'name', label: 'Full name', tabs: ['text'] },
-  { k: 'date', label: 'Date', tabs: ['text'] },
+  { k: 'sig', label: 'Гарын үсэг', tabs: ['draw', 'photo'], pt: 150 },
+  { k: 'stamp', label: 'Тамга', tabs: ['photo'], pt: 105 },
+  { k: 'name', label: 'Овог нэр', tabs: ['text'] },
+  { k: 'date', label: 'Огноо', tabs: ['text'] },
 ]
 export const kind = (k: Kind) => KINDS.find((x) => x.k === k)!
 
@@ -101,7 +101,7 @@ function sampleSig(): Mark {
 
 function textImg(s: string): Mark | null {
   if (!s) return null
-  const c = document.createElement('canvas'), f = '600 110px Literata, Georgia, serif'
+  const c = document.createElement('canvas'), f = "400 110px 'PT Serif', Georgia, serif"
   let g = c.getContext('2d')!
   g.font = f
   c.width = Math.ceil(g.measureText(s).width) + 24
