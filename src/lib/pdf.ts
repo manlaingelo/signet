@@ -4,6 +4,7 @@ import serifRegular from '../assets/fonts/pt-serif-regular.ttf?url'
 import serifBold from '../assets/fonts/pt-serif-bold.ttf?url'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { loadImg, type Kind } from './marks'
+import { paginate } from './paginate'
 
 export type PageInfo = { W: number; H: number; x0: number; y0: number; rot: number }
 export type Placed = {
@@ -113,33 +114,48 @@ const jpeg = (c: HTMLCanvasElement) =>
 
 const PX_TO_PT = 0.75
 
+// Word bullets use Symbol/Wingdings private-use glyphs that browsers can't draw.
+const PUA_BULLETS: Record<string, string> = { '\uf0b7': '•', '\uf0a7': '▪', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '❖' }
+
 // Lays the .docx out with docx-preview off-screen, then rasterizes each Word section into PDF pages.
-// ponytail: pages are images (text not selectable) and a section taller than one page is sliced at
-// the page height, which can cut a line in half; server-side LibreOffice conversion if fidelity matters.
+// ponytail: pages are images (text not selectable); server-side LibreOffice conversion if fidelity matters.
 export async function docxToPdf(file: File) {
   const [{ renderAsync }, { snapdom }] = await Promise.all([import('docx-preview'), import('@zumer/snapdom')])
   const host = document.createElement('div')
-  host.style.cssText = 'position:fixed;left:-100000px;top:0'
+  // all:initial drops the app's inherited body type; .docx-host in styles.css undoes Tailwind preflight inside
+  host.className = 'docx-host'
+  host.style.cssText = 'all:initial;display:block;position:fixed;left:-100000px;top:0'
   document.body.append(host)
   try {
     await renderAsync(file, host, host, { inWrapper: false, breakPages: true, ignoreLastRenderedPageBreak: false, useBase64URL: true })
+    for (const st of host.querySelectorAll('style')) st.textContent = st.textContent!.replace(/[\uf0b7\uf0a7\uf0d8\uf0fc\uf076]/g, (c) => PUA_BULLETS[c])
     await document.fonts.ready
     const pd = await PDFDocument.create()
     for (const s of host.querySelectorAll<HTMLElement>('section.docx')) {
-      const w = s.offsetWidth, total = s.offsetHeight, pageH = parseFloat(getComputedStyle(s).minHeight) || total
+      const cs = getComputedStyle(s), w = s.offsetWidth, total = s.offsetHeight
+      const pageH = parseFloat(cs.minHeight) || total, padT = parseFloat(cs.paddingTop), padB = parseFloat(cs.paddingBottom)
+      const top0 = s.getBoundingClientRect().top
+      const blocks = [...(s.querySelector(':scope > article')?.children ?? [])]
+        .flatMap((el) => (el.tagName === 'TABLE' ? [...(el as HTMLTableElement).rows] : [el]))
+        .map((el, i, all) => {
+          const r = el.getBoundingClientRect(), prev = all[i - 1]
+          // keep a heading with the block after it, as Word's built-in heading styles do
+          const top = prev && /heading|title/i.test(prev.className) ? prev.getBoundingClientRect().top : r.top
+          return { top: top - top0, bottom: r.bottom - top0 }
+        })
       const full = await snapdom.toCanvas(s, { scale: 2, backgroundColor: '#fff', embedFonts: true })
       const k = full.width / w
-      for (let y = 0; y < total - 2; y += pageH) {
-        const h = Math.min(pageH, total - y)
+      for (const [i, [a, b]] of paginate(blocks, total, pageH, padT, padB).entries()) {
+        const dy = i ? padT : 0, h = Math.min(b - a, pageH - dy)
         const c = document.createElement('canvas')
         c.width = full.width
-        c.height = Math.round(h * k)
+        c.height = Math.round(pageH * k)
         const g = c.getContext('2d')!
         g.fillStyle = '#fff'
         g.fillRect(0, 0, c.width, c.height)
-        g.drawImage(full, 0, -Math.round(y * k))
+        g.drawImage(full, 0, Math.round(a * k), full.width, Math.round(h * k), 0, Math.round(dy * k), full.width, Math.round(h * k))
         const img = await pd.embedJpg(await jpeg(c)), W = w * PX_TO_PT, H = pageH * PX_TO_PT
-        pd.addPage([W, H]).drawImage(img, { x: 0, y: H - h * PX_TO_PT, width: W, height: h * PX_TO_PT })
+        pd.addPage([W, H]).drawImage(img, { x: 0, y: 0, width: W, height: H })
       }
     }
     if (!pd.getPageCount()) throw new Error('баримтад хуудас алга')

@@ -68,6 +68,16 @@ body {
   @apply h-auto cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-stamp underline decoration-stamp/30 underline-offset-[3px] hover:decoration-stamp;
 }
 
+/* docx-preview lays Word out against browser defaults, so its off-screen host opts out of preflight.
+   Layered rules lose to docx-preview's own unlayered and inline styles, so only the gaps revert. */
+@layer base {
+  .docx-host *,
+  .docx-host *::before,
+  .docx-host *::after {
+    all: revert;
+  }
+}
+
 dialog::backdrop {
   background: oklch(0.25 0.02 70 / 0.35);
 }
