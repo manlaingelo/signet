@@ -117,6 +117,117 @@ const PX_TO_PT = 0.75
 // Word bullets use Symbol/Wingdings private-use glyphs that browsers can't draw.
 const PUA_BULLETS: Record<string, string> = { '\uf0b7': '•', '\uf0a7': '▪', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '❖' }
 
+// Word's single line = the font's Windows ascent + descent; fallbacks for common fonts that docs don't embed.
+const WIN_RATIO: Record<string, number> = { arial: 1.15, 'times new roman': 1.15, calibri: 1.221, cambria: 1.172, georgia: 1.136 }
+
+function winRatio(b64: string) {
+  const d = new DataView(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer)
+  const at: Record<string, number> = {}
+  for (let i = 0, n = d.getUint16(4); i < n; i++) {
+    const o = 12 + i * 16
+    at[String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3))] = d.getUint32(o + 8)
+  }
+  return (d.getInt16(at.hhea + 4) - d.getInt16(at.hhea + 6) + d.getInt16(at.hhea + 8)) / d.getUint16(at.head + 18)
+}
+
+// docx-preview turns Word's "auto" spacing into a multiple of the font size and leaves single spacing at
+// the browser's "normal"; Word multiplies the font's Windows line height instead (Mulish: 1.36 vs 1.0/1.26),
+// so pages overflow at different lines. Rescale every paragraph by its main font's ratio.
+// ponytail: one ratio per paragraph (its first run's font); mixed-font lines are approximate.
+function matchWordLines(host: HTMLElement) {
+  const ratio = new Map(Object.entries(WIN_RATIO))
+  for (const st of host.querySelectorAll('style')) {
+    for (const m of st.textContent!.matchAll(/@font-face\s*{[^}]*?font-family:\s*['"]?([^;'"]+)['"]?;[^}]*?base64,([A-Za-z0-9+/=]+)/g)) {
+      const f = m[1].trim().toLowerCase()
+      if (!ratio.has(f)) {
+        try {
+          ratio.set(f, winRatio(m[2]))
+        } catch {}
+      }
+    }
+    st.textContent = st.textContent!.replace(/line-height:\s*([\d.]+)\s*(;|})/g, 'line-height: calc($1 * var(--wr, 1))$2')
+  }
+  const base = document.createElement('style')
+  base.textContent = ':where(section.docx p) { line-height: var(--wr, normal) }'
+  host.append(base)
+  let last: CSSStyleDeclaration | null = null
+  for (const p of host.querySelectorAll<HTMLElement>('section.docx p')) {
+    const run = [...p.querySelectorAll('span')].find((s) => s.textContent!.trim())
+    const cs: CSSStyleDeclaration | null = run ? getComputedStyle(run) : last
+    if (!cs) continue
+    last = cs
+    // the paragraph's own font sizes its strut and empty lines, like Word's paragraph mark
+    p.style.fontSize = cs.fontSize
+    p.style.fontFamily = cs.fontFamily
+    p.style.setProperty('--wr', String(ratio.get(cs.fontFamily.split(',')[0].replace(/['"]/g, '').trim().toLowerCase()) ?? 1.15))
+    if (/^[\d.]+$/.test(p.style.lineHeight)) p.style.lineHeight = `calc(${p.style.lineHeight} * var(--wr))`
+  }
+}
+
+// Word shows a list level that never appears in the text at its start value ("%1.%2" with level 0 starting
+// at 9 gives 9.1); docx-preview resets each level to start - 1 and only counts up where it appears, giving 8.1.
+// ponytail: a level that first appears after its children have been shown still starts one too high.
+function fixListNumbers(host: HTMLElement) {
+  const used = new Set([...host.querySelectorAll('p[class*="docx-num-"]')].flatMap((p) => [...p.classList]))
+  for (const st of host.querySelectorAll('style'))
+    st.textContent = st.textContent!.replace(/counter-reset:([^;}]*)/g, (_, list: string) =>
+      'counter-reset:' + list.replace(/(docx-num-\d+-\d+)\s+(-?\d+)/g, (m, name: string, v: string) => (used.has(name) ? m : `${name} ${+v + 1}`)),
+    )
+}
+
+const ROMAN: [number, string][] = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]
+function counterText(n: number, style = 'decimal') {
+  if (style === 'decimal-leading-zero') return String(n).padStart(2, '0')
+  if (/alpha|latin/.test(style)) {
+    let s = ''
+    for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(97 + ((k - 1) % 26)) + s
+    return style.startsWith('upper') ? s.toUpperCase() : s
+  }
+  if (/roman/.test(style)) {
+    let s = '', k = n
+    for (const [v, r] of ROMAN) for (; k >= v; k -= v) s += r
+    return style.startsWith('upper') ? s.toUpperCase() : s
+  }
+  return String(n)
+}
+
+// snapdom re-computes CSS counters itself and gets counter-set wrong (2.1 came out as 2.2), so replay the
+// counters here and give each numbered paragraph its number as a literal string before the snapshot.
+function freezeListNumbers(host: HTMLElement) {
+  const pairs = (v: string) => [...v.matchAll(/([\w-]+)\s+(-?\d+)/g)].map((m) => [m[1], +m[2]] as const)
+  const val = new Map(pairs(getComputedStyle(document.documentElement).counterReset))
+  let css = '', i = 0
+  for (const p of host.querySelectorAll<HTMLElement>('section.docx p')) {
+    for (const [k, v] of pairs(getComputedStyle(p).counterSet)) val.set(k, v)
+    const b = getComputedStyle(p, '::before')
+    if (!b.content.includes('counter(')) continue
+    for (const [k, v] of pairs(b.counterIncrement)) val.set(k, (val.get(k) ?? 0) + v)
+    p.dataset.n = String(++i)
+    const text = b.content.replace(/counter\(\s*([\w-]+)\s*(?:,\s*([\w-]+)\s*)?\)/g, (_, k: string, st?: string) => JSON.stringify(counterText(val.get(k) ?? 0, st)))
+    css += `p[data-n="${i}"]::before { content: ${text} !important; counter-increment: none !important }\n`
+  }
+  const st = document.createElement('style')
+  st.textContent = css
+  host.append(st)
+}
+
+// Splittable pieces of a paragraph, like Word's widow/orphan control: each line on its own,
+// except that at least two lines stay together at the start and at the end.
+function lineUnits(el: Element, top0: number) {
+  const rg = document.createRange()
+  rg.selectNodeContents(el)
+  const lines: { top: number; bottom: number }[] = []
+  for (const r of [...rg.getClientRects()].filter((r) => r.height).sort((a, b) => a.top - b.top)) {
+    const l = lines[lines.length - 1]
+    if (l && r.top - top0 < l.bottom - 2) l.bottom = Math.max(l.bottom, r.bottom - top0)
+    else lines.push({ top: r.top - top0, bottom: r.bottom - top0 })
+  }
+  if (lines.length < 4) return []
+  for (let i = 1; i < lines.length; i++) lines[i].top = lines[i - 1].bottom
+  const n = lines.length
+  return [{ top: lines[0].top, bottom: lines[1].bottom }, ...lines.slice(2, n - 2), { top: lines[n - 2].top, bottom: lines[n - 1].bottom }]
+}
+
 // Lays the .docx out with docx-preview off-screen, then rasterizes each Word section into PDF pages.
 // ponytail: pages are images (text not selectable); server-side LibreOffice conversion if fidelity matters.
 export async function docxToPdf(file: File) {
@@ -129,31 +240,45 @@ export async function docxToPdf(file: File) {
   try {
     await renderAsync(file, host, host, { inWrapper: false, breakPages: true, ignoreLastRenderedPageBreak: false, useBase64URL: true })
     for (const st of host.querySelectorAll('style')) st.textContent = st.textContent!.replace(/[\uf0b7\uf0a7\uf0d8\uf0fc\uf076]/g, (c) => PUA_BULLETS[c])
+    fixListNumbers(host)
     await document.fonts.ready
+    matchWordLines(host)
+    freezeListNumbers(host)
     const pd = await PDFDocument.create()
     for (const s of host.querySelectorAll<HTMLElement>('section.docx')) {
-      const cs = getComputedStyle(s), w = s.offsetWidth, total = s.offsetHeight
-      const pageH = parseFloat(cs.minHeight) || total, padT = parseFloat(cs.paddingTop), padB = parseFloat(cs.paddingBottom)
-      const top0 = s.getBoundingClientRect().top
-      const blocks = [...(s.querySelector(':scope > article')?.children ?? [])]
+      const cs = getComputedStyle(s), w = s.offsetWidth, total = s.offsetHeight, pageH = parseFloat(cs.minHeight) || total
+      const top0 = s.getBoundingClientRect().top, art = s.querySelector(':scope > article')
+      // everything above the article (margin + header) and below it (footer + margin) repeats on every page
+      const ar = art?.getBoundingClientRect()
+      const headH = ar ? ar.top - top0 : parseFloat(cs.paddingTop), bodyEnd = ar ? ar.bottom - top0 : total - parseFloat(cs.paddingBottom)
+      const footH = Math.min(total - bodyEnd, pageH - headH)
+      const blocks = [...(art?.children ?? [])]
         .flatMap((el) => (el.tagName === 'TABLE' ? [...(el as HTMLTableElement).rows] : [el]))
-        .map((el, i, all) => {
+        .flatMap((el, i, all) => {
           const r = el.getBoundingClientRect(), prev = all[i - 1]
           // keep a heading with the block after it, as Word's built-in heading styles do
-          const top = prev && /heading|title/i.test(prev.className) ? prev.getBoundingClientRect().top : r.top
-          return { top: top - top0, bottom: r.bottom - top0 }
+          const top = (prev && /heading|title/i.test(prev.className) ? prev.getBoundingClientRect().top : r.top) - top0
+          const units = el.tagName === 'TR' ? [] : lineUnits(el, top0)
+          if (units.length < 2) return [{ top, bottom: r.bottom - top0 }]
+          units[0].top = top
+          units[units.length - 1].bottom = r.bottom - top0
+          return units
         })
       const full = await snapdom.toCanvas(s, { scale: 2, backgroundColor: '#fff', embedFonts: true })
-      const k = full.width / w
-      for (const [i, [a, b]] of paginate(blocks, total, pageH, padT, padB).entries()) {
-        const dy = i ? padT : 0, h = Math.min(b - a, pageH - dy)
+      const k = full.width / w, px = (v: number) => Math.round(v * k)
+      const copy = (g: CanvasRenderingContext2D, from: number, h: number, to: number) =>
+        h > 0 && g.drawImage(full, 0, px(from), full.width, px(h), 0, px(to), full.width, px(h))
+      for (const [a, b] of paginate(blocks, bodyEnd, pageH, headH, footH)) {
         const c = document.createElement('canvas')
         c.width = full.width
-        c.height = Math.round(pageH * k)
+        c.height = px(pageH)
         const g = c.getContext('2d')!
         g.fillStyle = '#fff'
         g.fillRect(0, 0, c.width, c.height)
-        g.drawImage(full, 0, Math.round(a * k), full.width, Math.round(h * k), 0, Math.round(dy * k), full.width, Math.round(h * k))
+        copy(g, 0, headH, 0)
+        const from = Math.max(a, headH)
+        copy(g, from, Math.min(b - from, pageH - headH - footH), headH)
+        copy(g, bodyEnd, footH, pageH - footH)
         const img = await pd.embedJpg(await jpeg(c)), W = w * PX_TO_PT, H = pageH * PX_TO_PT
         pd.addPage([W, H]).drawImage(img, { x: 0, y: 0, width: W, height: H })
       }
