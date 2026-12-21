@@ -3,12 +3,15 @@ import { createFileRoute } from '@tanstack/react-router'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { MarkDialog } from '../components/MarkDialog'
 import { KINDS, buildMarks, clamp, kind, loadStore, saveStore, type Kind, type Store } from '../lib/marks'
-import { docxToPdf, download, imageToPdf, loadPdfjs, safeName, sampleDoc, signPdf, type PageInfo, type Placed } from '../lib/pdf'
+import { docxToPdf, download, imageToPdf, loadPdfjs, safeName, sampleDoc, signPdf, type Anchor, type PageInfo, type Placed } from '../lib/pdf'
+import { DOCX_TYPE, signDocx, signImage } from '../lib/sign'
 
 // Canvas, localStorage and pdf.js are browser-only; nothing here benefits from SSR.
 export const Route = createFileRoute('/')({ ssr: false, component: Signet })
 
-type Doc = { id: number; bytes: Uint8Array; name: string; sample: boolean; pdf: PDFDocumentProxy; pages: PageInfo[] }
+// The preview is always a PDF; `src` keeps the uploaded file so the download comes back in its own format.
+type Source = { kind: 'pdf' } | { kind: 'docx'; file: File; anchors: Anchor[][] } | { kind: 'image'; file: File }
+type Doc = { id: number; bytes: Uint8Array; name: string; ext: string; src: Source; sample: boolean; pdf: PDFDocumentProxy; pages: PageInfo[] }
 
 const ADD_LABEL: Record<Kind, string> = { sig: 'Гарын үсэг зурах', stamp: 'Тамга нэмэх', name: 'Нэрээ бичих', date: 'Огноо бичих' }
 const errText = (err: unknown) => (err as Error)?.message ?? String(err)
@@ -31,6 +34,8 @@ function Signet() {
   const tdrag = useRef<{ k: Kind; sx: number; sy: number; id: number; moved: boolean } | null>(null)
   const pagesRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const request = useRef(0)
+  const activePdf = useRef<PDFDocumentProxy | null>(null)
 
   const say = (text: string) => setMsg({ text })
   const fail = (text: string) => setMsg({ text, error: true })
@@ -38,11 +43,14 @@ function Signet() {
   useEffect(() => {
     document.fonts?.load("400 110px 'PT Serif'", 'АаӨөҮү').then(() => setFontTick((t) => t + 1), () => {})
     sampleDoc()
-      .then((b) => openPdf(b, 'Үйлчилгээний гэрээ', true))
-      .catch((err) => (setStatus(null), fail(`Жишээ баримтыг бэлтгэж чадсангүй: ${errText(err)}`)))
+      .then(async (b) => {
+        if (request.current === 0) await openPdf(b, 'Үйлчилгээний гэрээ', 'pdf', { kind: 'pdf' }, 0, true)
+      })
+      .catch((err) => request.current === 0 && (setStatus(null), fail(`Жишээ баримтыг бэлтгэж чадсангүй: ${errText(err)}`)))
   }, [])
 
-  async function openPdf(bytes: Uint8Array, name: string, sample: boolean) {
+  async function openPdf(bytes: Uint8Array, name: string, ext: string, src: Source, token: number, sample = false) {
+    if (token !== request.current) return
     setStatus('Нээж байна…')
     try {
       const pdfjs = await loadPdfjs()
@@ -50,35 +58,45 @@ function Signet() {
       const pages: PageInfo[] = []
       for (let i = 1; i <= pdf.numPages; i++) {
         const p = await pdf.getPage(i), v = p.getViewport({ scale: 1 })
-        pages.push({ W: v.width, H: v.height, x0: p.view[0], y0: p.view[1], rot: (p.rotate || 0) % 360 })
+        pages.push({ W: v.width, H: v.height, x0: p.view[0], y0: p.view[1], rot: (p.rotate || 0) % 360, transform: v.transform })
       }
-      // ponytail: previous PDFDocumentProxy is not destroyed; add pdf.destroy() if users open many large files
-      setDoc({ id: ++uid, bytes, name, sample, pdf, pages })
+      if (token !== request.current) {
+        await pdf.loadingTask.destroy()
+        return
+      }
+      const previous = activePdf.current
+      activePdf.current = pdf
+      setDoc({ id: ++uid, bytes, name, ext, src, sample, pdf, pages })
+      if (previous) void previous.loadingTask.destroy().catch(() => {})
       setPlaced([])
       setSel(null)
-      setMsg(pages.some((p) => p.rot) ? { text: 'Энэ файлд эргүүлсэн хуудас байна. Тэмдэг зөвхөн босоо хуудсан дээр зөв байрлана.', error: true } : null)
+      setMsg(null)
     } finally {
-      setStatus(null)
+      if (token === request.current) setStatus(null)
     }
   }
 
   async function loadFile(f: File | undefined) {
     if (!f) return
+    const token = ++request.current
+    setStatus(null)
     setMsg(null)
     const n = f.name.toLowerCase()
     try {
       if (n.endsWith('.doc')) return fail('Хуучин .doc файлыг Word эсвэл LibreOffice-оор .docx эсвэл PDF болгож хадгалаад дахин нээнэ үү.')
-      let bytes: Uint8Array
-      if (f.type.startsWith('image/')) bytes = await imageToPdf(f)
+      const name = f.name.replace(/\.[^.]+$/, ''), ext = n.match(/\.([^.]+)$/)?.[1] ?? ''
+      if (f.type.startsWith('image/')) await openPdf(await imageToPdf(f), name, ['image/png', 'image/jpeg', 'image/webp'].includes(f.type) ? ext : 'png', { kind: 'image', file: f }, token)
       else if (n.endsWith('.docx')) {
-        setStatus('Word файлыг хөрвүүлж байна…')
-        bytes = await docxToPdf(f)
-      } else if (f.type === 'application/pdf' || n.endsWith('.pdf')) bytes = new Uint8Array(await f.arrayBuffer())
+        setStatus('Word файлыг уншиж байна…')
+        const { pdf, anchors } = await docxToPdf(f)
+        await openPdf(pdf, name, 'docx', { kind: 'docx', file: f, anchors }, token)
+      } else if (f.type === 'application/pdf' || n.endsWith('.pdf')) await openPdf(new Uint8Array(await f.arrayBuffer()), name, 'pdf', { kind: 'pdf' }, token)
       else return fail('PDF, Word (.docx), JPG эсвэл PNG файл нээнэ үү.')
-      await openPdf(bytes, f.name.replace(/\.[^.]+$/, ''), false)
     } catch (err) {
-      setStatus(null)
-      fail(`Файлыг нээж чадсангүй: ${errText(err)}`)
+      if (token === request.current) {
+        setStatus(null)
+        fail(`Файлыг нээж чадсангүй: ${errText(err)}`)
+      }
     }
   }
 
@@ -130,16 +148,18 @@ function Signet() {
     else say(doc ? 'Хадгаллаа. Одоо хуудас руу чирж тавина уу.' : 'Хадгаллаа.')
   }
 
-  async function exportPdf() {
+  async function exportFile() {
     if (!doc) return fail('Эхлээд баримтаа нээнэ үү.')
     if (!placed.length) return fail('Хуудсан дээр дор хаяж нэг тэмдэг тавина уу.')
     setSaving(true)
     try {
-      const fn = `${safeName(doc.name)} (гарын үсэгтэй).pdf`
-      download(fn, await signPdf(doc.bytes, doc.pages, placed))
+      const fn = `${safeName(doc.name)} (гарын үсэгтэй).${doc.ext}`, src = doc.src
+      if (src.kind === 'docx') download(fn, await signDocx(src.file, doc.pages, src.anchors, placed), DOCX_TYPE)
+      else if (src.kind === 'image') download(fn, await signImage(src.file, placed))
+      else download(fn, await signPdf(doc.bytes, doc.pages, placed))
       say(`«${fn}» татагдлаа.`)
     } catch (err) {
-      fail(`PDF үүсгэж чадсангүй: ${errText(err)}`)
+      fail(`Файл үүсгэж чадсангүй: ${errText(err)}`)
     } finally {
       setSaving(false)
     }
@@ -278,8 +298,8 @@ function Signet() {
               Тэмдгийг арилгах
             </button>
           )}
-          <button type="button" className="btn btn-primary" disabled={saving} onClick={exportPdf}>
-            {saving ? 'Бэлтгэж байна…' : 'PDF татах'}
+          <button type="button" className="btn btn-primary" disabled={saving} onClick={exportFile}>
+            {saving ? 'Бэлтгэж байна…' : `${doc?.ext.toUpperCase() || 'PDF'} татах`}
           </button>
           <p role="status" aria-live="polite" className={`basis-full text-[13px] empty:hidden ${msg?.error ? 'text-error' : 'text-mut'}`}>
             {msg?.text}

@@ -10,3 +10,7 @@ dist
 .env*
 !.env.example
 .cloudflare/
+
+# local debug harness with private docs
+preview-check.*
+public/preview-check.*

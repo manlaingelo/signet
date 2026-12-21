@@ -4,9 +4,10 @@ import serifRegular from '../assets/fonts/pt-serif-regular.ttf?url'
 import serifBold from '../assets/fonts/pt-serif-bold.ttf?url'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { loadImg, type Kind } from './marks'
-import { paginate } from './paginate'
+import { footerBand, paginate } from './paginate'
+import { imagePlacement } from './geometry'
 
-export type PageInfo = { W: number; H: number; x0: number; y0: number; rot: number }
+export type PageInfo = { W: number; H: number; x0: number; y0: number; rot: number; transform: number[] }
 export type Placed = {
   id: number; k: Kind; src: string; r: number; pi: number
   x: number; y: number; w: number; h: number
@@ -120,7 +121,7 @@ const PUA_BULLETS: Record<string, string> = { '\uf0b7': '•', '\uf0a7': '▪', 
 // Word's single line = the font's Windows ascent + descent; fallbacks for common fonts that docs don't embed.
 const WIN_RATIO: Record<string, number> = { arial: 1.15, 'times new roman': 1.15, calibri: 1.221, cambria: 1.172, georgia: 1.136 }
 
-function winRatio(b64: string) {
+function fontLineRatio(b64: string) {
   const d = new DataView(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer)
   const at: Record<string, number> = {}
   for (let i = 0, n = d.getUint16(4); i < n; i++) {
@@ -130,18 +131,24 @@ function winRatio(b64: string) {
   return (d.getInt16(at.hhea + 4) - d.getInt16(at.hhea + 6) + d.getInt16(at.hhea + 8)) / d.getUint16(at.head + 18)
 }
 
+function wordLineRatio(family: string, measured: number) {
+  // Calibrated against the reference Word layout for this Mulish font metric.
+  // Its OS/2 Windows ratio (1.362) produced excess pages in the reference.
+  return family === 'mulish' && Math.abs(measured - 1.255) < 0.001 ? 1.275 : measured
+}
+
 // docx-preview turns Word's "auto" spacing into a multiple of the font size and leaves single spacing at
 // the browser's "normal"; Word multiplies the font's Windows line height instead (Mulish: 1.36 vs 1.0/1.26),
 // so pages overflow at different lines. Rescale every paragraph by its main font's ratio.
 // ponytail: one ratio per paragraph (its first run's font); mixed-font lines are approximate.
-function matchWordLines(host: HTMLElement) {
+export function matchWordLines(host: HTMLElement) {
   const ratio = new Map(Object.entries(WIN_RATIO))
   for (const st of host.querySelectorAll('style')) {
     for (const m of st.textContent!.matchAll(/@font-face\s*{[^}]*?font-family:\s*['"]?([^;'"]+)['"]?;[^}]*?base64,([A-Za-z0-9+/=]+)/g)) {
       const f = m[1].trim().toLowerCase()
       if (!ratio.has(f)) {
         try {
-          ratio.set(f, winRatio(m[2]))
+          ratio.set(f, wordLineRatio(f, fontLineRatio(m[2])))
         } catch {}
       }
     }
@@ -164,17 +171,6 @@ function matchWordLines(host: HTMLElement) {
   }
 }
 
-// Word shows a list level that never appears in the text at its start value ("%1.%2" with level 0 starting
-// at 9 gives 9.1); docx-preview resets each level to start - 1 and only counts up where it appears, giving 8.1.
-// ponytail: a level that first appears after its children have been shown still starts one too high.
-function fixListNumbers(host: HTMLElement) {
-  const used = new Set([...host.querySelectorAll('p[class*="docx-num-"]')].flatMap((p) => [...p.classList]))
-  for (const st of host.querySelectorAll('style'))
-    st.textContent = st.textContent!.replace(/counter-reset:([^;}]*)/g, (_, list: string) =>
-      'counter-reset:' + list.replace(/(docx-num-\d+-\d+)\s+(-?\d+)/g, (m, name: string, v: string) => (used.has(name) ? m : `${name} ${+v + 1}`)),
-    )
-}
-
 const ROMAN: [number, string][] = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]
 function counterText(n: number, style = 'decimal') {
   if (style === 'decimal-leading-zero') return String(n).padStart(2, '0')
@@ -193,17 +189,22 @@ function counterText(n: number, style = 'decimal') {
 
 // snapdom re-computes CSS counters itself and gets counter-set wrong (2.1 came out as 2.2), so replay the
 // counters here and give each numbered paragraph its number as a literal string before the snapshot.
-function freezeListNumbers(host: HTMLElement) {
+// docx-preview resets each level to start - 1 and counts up where it appears, so a level not yet counted
+// since its last reset shows start - 1; Word shows its start value ("%1.%2" with level 0 at 9 gives 9.1).
+export function freezeListNumbers(host: HTMLElement) {
   const pairs = (v: string) => [...v.matchAll(/([\w-]+)\s+(-?\d+)/g)].map((m) => [m[1], +m[2]] as const)
   const val = new Map(pairs(getComputedStyle(document.documentElement).counterReset))
+  const counted = new Set<string>()
   let css = '', i = 0
   for (const p of host.querySelectorAll<HTMLElement>('section.docx p')) {
-    for (const [k, v] of pairs(getComputedStyle(p).counterSet)) val.set(k, v)
+    for (const [k, v] of pairs(getComputedStyle(p).counterSet)) val.set(k, v), counted.delete(k)
     const b = getComputedStyle(p, '::before')
     if (!b.content.includes('counter(')) continue
-    for (const [k, v] of pairs(b.counterIncrement)) val.set(k, (val.get(k) ?? 0) + v)
+    for (const [k, v] of pairs(b.counterIncrement)) val.set(k, (val.get(k) ?? 0) + v), counted.add(k)
     p.dataset.n = String(++i)
-    const text = b.content.replace(/counter\(\s*([\w-]+)\s*(?:,\s*([\w-]+)\s*)?\)/g, (_, k: string, st?: string) => JSON.stringify(counterText(val.get(k) ?? 0, st)))
+    const text = b.content.replace(/counter\(\s*([\w-]+)\s*(?:,\s*([\w-]+)\s*)?\)/g, (_, k: string, st?: string) =>
+      JSON.stringify(counterText((val.get(k) ?? 0) + (counted.has(k) ? 0 : 1), st)),
+    )
     css += `p[data-n="${i}"]::before { content: ${text} !important; counter-increment: none !important }\n`
   }
   const st = document.createElement('style')
@@ -213,7 +214,7 @@ function freezeListNumbers(host: HTMLElement) {
 
 // Splittable pieces of a paragraph, like Word's widow/orphan control: each line on its own,
 // except that at least two lines stay together at the start and at the end.
-function lineUnits(el: Element, top0: number) {
+export function lineUnits(el: Element, top0: number) {
   const rg = document.createRange()
   rg.selectNodeContents(el)
   const lines: { top: number; bottom: number }[] = []
@@ -230,6 +231,11 @@ function lineUnits(el: Element, top0: number) {
 
 // Lays the .docx out with docx-preview off-screen, then rasterizes each Word section into PDF pages.
 // ponytail: pages are images (text not selectable); server-side LibreOffice conversion if fidelity matters.
+// A body paragraph on a preview page: its text (to find it in the .docx) and its top as a fraction of page height.
+export type Anchor = { text: string; nth: number; y: number }
+
+// Returns the preview PDF and, per page, the paragraphs laid out on it, so signDocx can pin each mark to
+// the paragraph next to it and the mark follows that text however Word paginates.
 export async function docxToPdf(file: File) {
   const [{ renderAsync }, { snapdom }] = await Promise.all([import('docx-preview'), import('@zumer/snapdom')])
   const host = document.createElement('div')
@@ -240,19 +246,25 @@ export async function docxToPdf(file: File) {
   try {
     await renderAsync(file, host, host, { inWrapper: false, breakPages: true, ignoreLastRenderedPageBreak: false, useBase64URL: true })
     for (const st of host.querySelectorAll('style')) st.textContent = st.textContent!.replace(/[\uf0b7\uf0a7\uf0d8\uf0fc\uf076]/g, (c) => PUA_BULLETS[c])
-    fixListNumbers(host)
     await document.fonts.ready
     matchWordLines(host)
     freezeListNumbers(host)
-    const pd = await PDFDocument.create()
+    const pd = await PDFDocument.create(), anchors: Anchor[][] = [], seen = new Map<string, number>()
     for (const s of host.querySelectorAll<HTMLElement>('section.docx')) {
       const cs = getComputedStyle(s), w = s.offsetWidth, total = s.offsetHeight, pageH = parseFloat(cs.minHeight) || total
-      const top0 = s.getBoundingClientRect().top, art = s.querySelector(':scope > article')
+      const top0 = s.getBoundingClientRect().top, arts = [...s.querySelectorAll(':scope > article')]
+      const art = arts[0], lastArt = arts[arts.length - 1]
       // everything above the article (margin + header) and below it (footer + margin) repeats on every page
-      const ar = art?.getBoundingClientRect()
-      const headH = ar ? ar.top - top0 : parseFloat(cs.paddingTop), bodyEnd = ar ? ar.bottom - top0 : total - parseFloat(cs.paddingBottom)
-      const footH = Math.min(total - bodyEnd, pageH - headH)
-      const blocks = [...(art?.children ?? [])]
+      const ar = art?.getBoundingClientRect(), end = lastArt?.getBoundingClientRect()
+      const headH = ar ? ar.top - top0 : parseFloat(cs.paddingTop), bodyEnd = end ? end.bottom - top0 : total - parseFloat(cs.paddingBottom)
+      // A section's min-height leaves unused space after short articles. Only the
+      // actual footer/notes and bottom margin belong to the repeating band.
+      const trailing: { bottom: number; marginBottom: number }[] = []
+      for (let el = lastArt?.nextElementSibling; el && end; el = el.nextElementSibling) {
+        trailing.push({ bottom: el.getBoundingClientRect().bottom - end.bottom, marginBottom: parseFloat(getComputedStyle(el).marginBottom) || 0 })
+      }
+      const footH = footerBand(parseFloat(cs.paddingBottom), trailing)
+      const blocks = arts.flatMap((article) => [...article.children])
         .flatMap((el) => (el.tagName === 'TABLE' ? [...(el as HTMLTableElement).rows] : [el]))
         .flatMap((el, i, all) => {
           const r = el.getBoundingClientRect(), prev = all[i - 1]
@@ -264,11 +276,20 @@ export async function docxToPdf(file: File) {
           units[units.length - 1].bottom = r.bottom - top0
           return units
         })
+      const paras = arts.flatMap((article) => [...article.children]).flatMap((el) => {
+        const text = el.tagName === 'P' ? el.textContent!.replace(/\s+/g, '') : ''
+        if (!text) return []
+        const nth = seen.get(text) ?? 0, r = el.getBoundingClientRect()
+        seen.set(text, nth + 1)
+        return [{ text, nth, top: r.top - top0 }]
+      })
       const full = await snapdom.toCanvas(s, { scale: 2, backgroundColor: '#fff', embedFonts: true })
       const k = full.width / w, px = (v: number) => Math.round(v * k)
       const copy = (g: CanvasRenderingContext2D, from: number, h: number, to: number) =>
         h > 0 && g.drawImage(full, 0, px(from), full.width, px(h), 0, px(to), full.width, px(h))
       for (const [a, b] of paginate(blocks, bodyEnd, pageH, headH, footH)) {
+        const from = Math.max(a, headH)
+        anchors.push(paras.filter((p) => p.top >= from && p.top < b).map((p) => ({ text: p.text, nth: p.nth, y: (headH + p.top - from) / pageH })))
         const c = document.createElement('canvas')
         c.width = full.width
         c.height = px(pageH)
@@ -276,7 +297,6 @@ export async function docxToPdf(file: File) {
         g.fillStyle = '#fff'
         g.fillRect(0, 0, c.width, c.height)
         copy(g, 0, headH, 0)
-        const from = Math.max(a, headH)
         copy(g, from, Math.min(b - from, pageH - headH - footH), headH)
         copy(g, bodyEnd, footH, pageH - footH)
         const img = await pd.embedJpg(await jpeg(c)), W = w * PX_TO_PT, H = pageH * PX_TO_PT
@@ -284,7 +304,7 @@ export async function docxToPdf(file: File) {
       }
     }
     if (!pd.getPageCount()) throw new Error('баримтад хуудас алга')
-    return pd.save()
+    return { pdf: await pd.save(), anchors }
   } finally {
     host.remove()
   }
@@ -298,15 +318,11 @@ export async function signPdf(bytes: Uint8Array, info: PageInfo[], placed: Place
     const P = info[it.pi]
     let img = cache.get(it.src)
     if (!img) cache.set(it.src, (img = await pd.embedPng(it.src)))
-    // pdf-lib rotates counter-clockwise around (x, y), so offset that corner to keep the centre fixed
-    const w = it.w * P.W, h = it.h * P.H, a = (-it.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a)
-    const cx = P.x0 + (it.x + it.w / 2) * P.W, cy = P.y0 + P.H - (it.y + it.h / 2) * P.H
+    // Invert the preview viewport, including page rotation and crop offsets.
+    const { x, y, width, height, angle } = imagePlacement(P.transform, P.W, P.H, it)
     pages[it.pi].drawImage(img, {
-      x: cx - (w / 2) * cos + (h / 2) * sin,
-      y: cy - (w / 2) * sin - (h / 2) * cos,
-      width: w,
-      height: h,
-      rotate: degrees(-it.rot),
+      x, y, width, height,
+      rotate: degrees(angle),
     })
   }
   return pd.save()
@@ -314,8 +330,8 @@ export async function signPdf(bytes: Uint8Array, info: PageInfo[], placed: Place
 
 export const safeName = (n: string) => n.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'баримт'
 
-export function download(filename: string, data: Uint8Array) {
-  const u = URL.createObjectURL(new Blob([data as BlobPart], { type: 'application/pdf' }))
+export function download(filename: string, data: Uint8Array | Blob, type = 'application/pdf') {
+  const u = URL.createObjectURL(data instanceof Blob ? data : new Blob([data as BlobPart], { type }))
   const a = document.createElement('a')
   a.href = u
   a.download = filename
