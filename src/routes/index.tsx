@@ -93,10 +93,10 @@ function Signet() {
       h = 0.9
       w = (h * pg.H * r) / pg.W
     }
-    const it: Placed = { id: ++uid, k, src: m.src, r, pi, x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h }
+    const it: Placed = { id: ++uid, k, src: m.src, r, pi, x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h, rot: 0 }
     setPlaced((ps) => [...ps, it])
     setSel(it.id)
-    if (!placed.length) say('Чирж зөөнө, буланг нь татаж томруулна. Сум товчоор нарийн зөөж, Delete товчоор устгана.')
+    if (!placed.length) say('Чирж зөөнө, буланг нь татаж томруулна, дээд бариулаар эргүүлнэ. Сум товчоор нарийн зөөж, R товчоор эргүүлж, Delete товчоор устгана.')
   }
 
   // Page with the most visible area, and the vertical centre of its visible slice.
@@ -373,7 +373,7 @@ type MarkProps = {
 
 function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkProps) {
   const el = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ mode: 'mv' | 'rs'; sx: number; sy: number; ox: number; oy: number; ow: number; rect: DOMRect } | null>(null)
+  const drag = useRef<{ mode: 'mv' | 'rs' | 'rot'; sx: number; sy: number; ox: number; oy: number; ow: number; rect: DOMRect; c: { x: number; y: number } } | null>(null)
 
   useEffect(() => {
     if (selected) el.current?.focus({ preventScroll: true })
@@ -384,10 +384,12 @@ function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkPr
     if (t.dataset.act === 'del') return
     e.preventDefault()
     onSelect()
+    const b = e.currentTarget.getBoundingClientRect()
     drag.current = {
-      mode: t.dataset.act === 'rs' ? 'rs' : 'mv',
+      mode: t.dataset.act === 'rs' || t.dataset.act === 'rot' ? t.dataset.act : 'mv',
       sx: e.clientX, sy: e.clientY, ox: it.x, oy: it.y, ow: it.w,
       rect: e.currentTarget.parentElement!.getBoundingClientRect(),
+      c: { x: b.left + b.width / 2, y: b.top + b.height / 2 },
     }
     e.currentTarget.setPointerCapture(e.pointerId)
     e.currentTarget.focus({ preventScroll: true })
@@ -398,8 +400,18 @@ function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkPr
     if (!d) return
     const dx = (e.clientX - d.sx) / d.rect.width, dy = (e.clientY - d.sy) / d.rect.height
     if (d.mode === 'mv') return onChange({ x: clamp(d.ox + dx, 0, 1 - it.w), y: clamp(d.oy + dy, 0, 1 - it.h) })
-    // resize keeps aspect ratio, converting through page points since the page isn't square
-    let w = clamp(d.ow + dx, 0.03, 1 - it.x), h = (w * page.W) / it.r / page.H
+    if (d.mode === 'rot') {
+      // handle sits above the mark, so pointing straight up is 0°; snaps to right angles within 4°
+      let a = (Math.atan2(e.clientY - d.c.y, e.clientX - d.c.x) * 180) / Math.PI + 90
+      a = ((a % 360) + 360) % 360
+      const near = Math.round(a / 90) * 90
+      return onChange({ rot: Math.abs(a - near) < 4 ? near % 360 : Math.round(a) })
+    }
+    // resize keeps aspect ratio, converting through page points since the page isn't square;
+    // drag is projected onto the mark's own x axis so a rotated mark grows along its length
+    const r = (it.rot * Math.PI) / 180
+    const lx = ((e.clientX - d.sx) * Math.cos(r) + (e.clientY - d.sy) * Math.sin(r)) / d.rect.width
+    let w = clamp(d.ow + lx, 0.03, 1 - it.x), h = (w * page.W) / it.r / page.H
     if (it.y + h > 1) {
       h = 1 - it.y
       w = (h * page.H * it.r) / page.W
@@ -419,6 +431,10 @@ function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkPr
       e.preventDefault()
       onChange({ x: clamp(it.x + mv[0], 0, 1 - it.w), y: clamp(it.y + mv[1], 0, 1 - it.h) })
     }
+    if (e.key === 'r' || e.key === 'R') {
+      e.preventDefault()
+      onChange({ rot: (it.rot + (e.shiftKey ? 345 : 15)) % 360 })
+    }
   }
 
   return (
@@ -429,7 +445,7 @@ function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkPr
       tabIndex={0}
       aria-label={kind(it.k).label}
       className="group absolute cursor-grab touch-none outline-offset-4 focus-visible:outline-1 data-[sel]:outline-1 data-[sel]:outline-stamp data-[sel]:outline-dashed"
-      style={{ left: `${it.x * 100}%`, top: `${it.y * 100}%`, width: `${it.w * 100}%`, height: `${it.h * 100}%` }}
+      style={{ left: `${it.x * 100}%`, top: `${it.y * 100}%`, width: `${it.w * 100}%`, height: `${it.h * 100}%`, rotate: `${it.rot}deg` }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={() => (drag.current = null)}
@@ -440,6 +456,11 @@ function PlacedMark({ it, page, selected, onSelect, onChange, onRemove }: MarkPr
       <span
         data-act="rs"
         className="absolute -right-[9px] -bottom-[9px] hidden size-[10px] cursor-nwse-resize border border-slip bg-stamp group-data-[sel]:block before:absolute before:-inset-3"
+      />
+      <span
+        data-act="rot"
+        title="Эргүүлэх (R)"
+        className="absolute -top-[26px] left-1/2 hidden size-[12px] -translate-x-1/2 cursor-grab rounded-full border border-slip bg-stamp group-data-[sel]:block before:absolute before:-inset-3 after:absolute after:top-full after:left-1/2 after:h-[14px] after:w-px after:bg-stamp"
       />
       <button
         type="button"

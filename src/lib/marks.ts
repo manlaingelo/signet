@@ -122,28 +122,25 @@ export const buildMarks = (s: Store): Record<Kind, Mark | null> => ({
 
 const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
 
-// Removes the paper from a photo. 'ink' keeps dark pixels recoloured to `ink`; 'stamp' keeps saturated pixels.
-export function processPhoto(photo: HTMLImageElement, thr: number, mode: 'ink' | 'stamp', ink: string) {
+// Removes the paper from a photo. 'ink' keeps dark pixels; 'stamp' keeps saturated pixels. A non-null `ink` recolours what's kept.
+export function processPhoto(photo: HTMLImageElement, thr: number, mode: 'ink' | 'stamp', ink: string | null) {
   const s = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight))
   const c = document.createElement('canvas')
   c.width = Math.round(photo.naturalWidth * s)
   c.height = Math.round(photo.naturalHeight * s)
   const g = ctx(c)
   g.drawImage(photo, 0, 0, c.width, c.height)
-  const id = g.getImageData(0, 0, c.width, c.height), d = id.data, [ir, ig, ib] = hex(ink)
+  const id = g.getImageData(0, 0, c.width, c.height), d = id.data, tint = ink && hex(ink)
   const k = (255 - thr) * 0.45 + 16
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i], gg = d[i + 1], b = d[i + 2], L = 0.299 * r + 0.587 * gg + 0.114 * b
     if (mode === 'ink') {
-      if (L > thr) d[i + 3] = 0
-      else {
-        d[i] = ir; d[i + 1] = ig; d[i + 2] = ib
-        d[i + 3] = Math.round(Math.min(1, (thr - L) / (thr * 0.5)) * 255)
-      }
+      d[i + 3] = L > thr ? 0 : Math.round(Math.min(1, (thr - L) / (thr * 0.5)) * 255)
     } else {
       const sat = Math.max(r, gg, b) - Math.min(r, gg, b)
       d[i + 3] = sat < k ? 0 : Math.round(Math.min(1, (sat - k) / 50 + 0.35) * 255)
     }
+    if (tint && d[i + 3]) [d[i], d[i + 1], d[i + 2]] = tint
   }
   g.putImageData(id, 0, 0)
   return trim(c, 6)

@@ -5,6 +5,7 @@ const INKS = [
   { c: BLUE, label: 'Цэнхэр бэх' },
   { c: '#15171c', label: 'Хар бэх' },
 ]
+const swatch = 'size-7 cursor-pointer rounded-full ring-1 ring-line ring-offset-2 ring-offset-chrome aria-pressed:ring-2 aria-pressed:ring-stamp'
 const TAB_LABEL: Record<Tab, string> = { draw: 'Зурах', photo: 'Зургаас авах', text: 'Бичих' }
 const field = 'mt-4 grid gap-1.5 text-[13px] font-medium'
 const input = 'h-10 rounded-[4px] border border-line bg-slip px-3 text-[15px] font-normal hover:border-faint'
@@ -25,9 +26,10 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
   const [pname, setPname] = useState('')
   const [mode, setMode] = useState<'ink' | 'stamp'>(k === 'stamp' ? 'stamp' : 'ink')
   const [thr, setThr] = useState(150)
+  const [tint, setTint] = useState<string | null>(null)
   const [txt, setTxt] = useState(k === 'name' ? store.name : store.date || today())
   const dThr = useDeferredValue(thr)
-  const preview = useMemo(() => photo && processPhoto(photo, dThr, mode, ink), [photo, dThr, mode, ink])
+  const preview = useMemo(() => photo && processPhoto(photo, dThr, mode, tint), [photo, dThr, mode, tint])
 
   useEffect(() => {
     dlg.current?.showModal()
@@ -170,7 +172,7 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
                     aria-pressed={ink === i.c}
                     onClick={() => setInk(i.c)}
                     style={{ background: i.c }}
-                    className="size-7 cursor-pointer rounded-full ring-1 ring-line ring-offset-2 ring-offset-chrome aria-pressed:ring-2 aria-pressed:ring-stamp"
+                    className={swatch}
                   />
                 ))}
               </div>
@@ -218,6 +220,40 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
               <label className={field}>
                 Цэвэрлэх хэмжээ
                 <input type="range" min={70} max={225} value={thr} onChange={(e) => setThr(+e.target.value)} className="h-10 w-full accent-stamp" />
+              </label>
+            </div>
+            <div className="mt-4 flex items-center gap-2" role="group" aria-label="Өнгө">
+              <button
+                type="button"
+                aria-pressed={tint === null}
+                onClick={() => setTint(null)}
+                className="h-7 cursor-pointer rounded-full px-3 text-[13px] ring-1 ring-line ring-offset-2 ring-offset-chrome aria-pressed:ring-2 aria-pressed:ring-stamp"
+              >
+                Эх өнгө
+              </button>
+              {INKS.map((i) => (
+                <button
+                  key={i.c}
+                  type="button"
+                  aria-label={i.label}
+                  title={i.label}
+                  aria-pressed={tint === i.c}
+                  onClick={() => setTint(i.c)}
+                  style={{ background: i.c }}
+                  className={swatch}
+                />
+              ))}
+              <label
+                title="Өөр өнгө"
+                className={`${swatch} ${tint && !INKS.some((i) => i.c === tint) ? 'ring-2 ring-stamp' : ''} grid place-items-center overflow-hidden bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]`}
+              >
+                <input
+                  type="color"
+                  aria-label="Өөр өнгө"
+                  value={tint ?? '#000000'}
+                  onChange={(e) => setTint(e.target.value)}
+                  className="size-0 opacity-0"
+                />
               </label>
             </div>
           </div>

@@ -1,4 +1,4 @@
-import { PDFDocument, rgb, type PDFImage } from 'pdf-lib'
+import { PDFDocument, degrees, rgb, type PDFImage } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import serifRegular from '../assets/fonts/pt-serif-regular.ttf?url'
 import serifBold from '../assets/fonts/pt-serif-bold.ttf?url'
@@ -9,6 +9,7 @@ export type PageInfo = { W: number; H: number; x0: number; y0: number; rot: numb
 export type Placed = {
   id: number; k: Kind; src: string; r: number; pi: number
   x: number; y: number; w: number; h: number
+  rot: number // degrees clockwise, around the centre
 }
 
 // pdfjs touches browser globals at import time, so it must never load during SSR.
@@ -156,11 +157,15 @@ export async function signPdf(bytes: Uint8Array, info: PageInfo[], placed: Place
     const P = info[it.pi]
     let img = cache.get(it.src)
     if (!img) cache.set(it.src, (img = await pd.embedPng(it.src)))
+    // pdf-lib rotates counter-clockwise around (x, y), so offset that corner to keep the centre fixed
+    const w = it.w * P.W, h = it.h * P.H, a = (-it.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a)
+    const cx = P.x0 + (it.x + it.w / 2) * P.W, cy = P.y0 + P.H - (it.y + it.h / 2) * P.H
     pages[it.pi].drawImage(img, {
-      x: P.x0 + it.x * P.W,
-      y: P.y0 + P.H - (it.y + it.h) * P.H,
-      width: it.w * P.W,
-      height: it.h * P.H,
+      x: cx - (w / 2) * cos + (h / 2) * sin,
+      y: cy - (w / 2) * sin - (h / 2) * cos,
+      width: w,
+      height: h,
+      rotate: degrees(-it.rot),
     })
   }
   return pd.save()
