@@ -197,11 +197,11 @@ export function MarkDialog({ k, store, onSave, onClose }: Props) {
               </span>
             </div>
             <div className="mt-4 h-[150px] rounded-[2px] bg-slip bg-[repeating-conic-gradient(var(--color-rail)_0_25%,transparent_0_50%)] bg-[length:14px_14px] p-3 shadow-slip">
-              <div className="grid size-full place-items-center">
+              <div className="flex size-full items-center justify-center overflow-hidden text-center">
                 {!photo ? (
                   <span className={small}>Цаасыг нь арилгасан байдлаар энд харагдана.</span>
                 ) : preview ? (
-                  <img src={preview.src} alt="Цэвэрлэсэн зураг" className="max-h-full max-w-full" />
+                  <img src={preview.src} alt="Цэвэрлэсэн зураг" className="max-h-full max-w-full object-contain" />
                 ) : (
                   <span className={small}>Юу ч үлдсэнгүй. Гулсуурыг баруун тийш шилжүүлнэ үү.</span>
                 )}

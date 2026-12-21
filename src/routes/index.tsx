@@ -87,8 +87,8 @@ function Signet() {
     if (!m) return setDlgKind(k)
     if (!doc) return fail('Эхлээд баримтаа нээнэ үү.')
     const pg = doc.pages[pi], r = m.w / m.h
-    // default width in PDF points; text marks scale to a ~17pt line height
-    let w = Math.min(0.9, (kind(k).pt || 17 * r) / pg.W), h = (w * pg.W) / r / pg.H
+    // default width in PDF points; text marks scale to ~13pt, close to body text
+    let w = Math.min(0.9, (kind(k).pt || 13 * r) / pg.W), h = (w * pg.W) / r / pg.H
     if (h > 0.9) {
       h = 0.9
       w = (h * pg.H * r) / pg.W
@@ -206,7 +206,7 @@ function Signet() {
                     tabIndex={0}
                     role="button"
                     aria-label={`${label}: хуудсанд тавих`}
-                    className="grid h-[76px] cursor-grab touch-pan-x place-items-center rounded-[2px] bg-slip px-3 py-2 shadow-slip transition-shadow duration-150 select-none hover:shadow-paper active:cursor-grabbing lg:touch-none"
+                    className={`h-[76px] cursor-grab touch-pan-x rounded-[2px] bg-slip px-3 shadow-slip ${k === 'name' || k === 'date' ? 'py-6' : 'py-2.5'} transition-shadow duration-150 select-none hover:shadow-paper active:cursor-grabbing lg:touch-none`}
                     onPointerDown={(e) => rail.onPointerDown(e, k)}
                     onPointerMove={rail.onPointerMove}
                     onPointerUp={rail.onPointerUp}
@@ -218,7 +218,7 @@ function Signet() {
                       }
                     }}
                   >
-                    <img src={m.src} alt="" draggable={false} className="pointer-events-none max-h-full max-w-full" />
+                    <img src={m.src} alt="" draggable={false} className="pointer-events-none size-full object-contain" />
                   </div>
                 ) : (
                   <button
